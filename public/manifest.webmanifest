@@ -1,0 +1,26 @@
+{
+  "name": "The Interview Training App — Interview Coach",
+  "short_name": "Interview Coach",
+  "description": "30-day Anthropic Staff+ Safeguards Evals sprint PWA: daily Python 3 coding with step-by-step data structure traces and conversational system design.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#FAF9F6",
+  "theme_color": "#FAF9F6",
+  "categories": ["education", "productivity"],
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
