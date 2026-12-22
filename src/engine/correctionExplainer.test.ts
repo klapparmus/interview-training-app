@@ -35,7 +35,7 @@ describe('buildCorrectionReport', () => {
     expect(report.corrections[0].suggestedFix).toContain('def get(self, key):');
   });
 
-  it('explains an unclosed parenthesis with a concrete suggested fix', () => {
+  it('explains an unclosed parenthesis before trailing colon with valid Python fix', () => {
     const userCode = 'def solve(items:\n    return len(items)\n';
     const runReport: PythonRunReport = {
       status: 'syntax_error',
@@ -58,7 +58,51 @@ describe('buildCorrectionReport', () => {
     });
 
     expect(report.corrections[0].title).toContain("Close the open '('");
-    expect(report.corrections[0].suggestedFix).toContain(')');
+    expect(report.corrections[0].suggestedFix).toBe('def solve(items):');
+  });
+
+  it('fixes def broken(x (both unclosed paren and missing colon) into valid def broken(x):', () => {
+    const userCode = 'def broken(x\n    return x\n';
+    const runReport: PythonRunReport = {
+      status: 'syntax_error',
+      passedCount: 0,
+      totalCount: 3,
+      results: [],
+      stdout: '',
+      errorMessage: "SyntaxError on line 1, col 11: '(' was never closed",
+      durationMs: 7,
+    };
+
+    const report = buildCorrectionReport({
+      problemTitle: 'Store',
+      starterCode: STARTER,
+      perfectCode: PERFECT,
+      pitfalls: [],
+      insight: 'Keep keys in a dict.',
+      userCode,
+      runReport,
+      context: 'followup',
+    });
+
+    expect(report.corrections[0].title).toContain("Close the open '('");
+    expect(report.corrections[0].suggestedFix).toBe('def broken(x):');
+    expect(report.summary).not.toMatch(/visual trace|follow-up drills/i);
+  });
+
+  it('uses accurate follow-up copy for starter stubs without mentioning data structure drawings', () => {
+    const report = buildCorrectionReport({
+      problemTitle: 'CAS Store',
+      starterCode: STARTER,
+      perfectCode: PERFECT,
+      pitfalls: ['Validate expected version atomically.'],
+      insight: 'Store (value, version) tuples.',
+      userCode: STARTER,
+      context: 'followup',
+    });
+
+    expect(report.verdict).toBe('incomplete');
+    expect(report.summary).not.toMatch(/data structure drawing|jump into the follow-up drills/i);
+    expect(report.summary).toContain('Perfect Follow-Up Solution');
   });
 
   it('turns failed edge-case tests into clear correction items with CTCI hints', () => {

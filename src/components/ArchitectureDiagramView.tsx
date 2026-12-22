@@ -4,6 +4,10 @@ import type { ArchDiagram, ArchDiagramNode } from '../types/curriculum';
 export interface ArchitectureDiagramViewProps {
   diagram: ArchDiagram;
   title?: string;
+  caption?: string;
+  highlightNodeIds?: string[];
+  compact?: boolean;
+  testId?: string;
   className?: string;
 }
 
@@ -75,10 +79,18 @@ interface PositionedArchNode {
 export const ArchitectureDiagramView: React.FC<ArchitectureDiagramViewProps> = ({
   diagram,
   title,
+  caption,
+  highlightNodeIds,
+  compact = false,
+  testId = 'architecture-diagram',
   className,
 }) => {
   const rawId = useId();
   const markerPrefix = useMemo(() => `arch-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`, [rawId]);
+  const highlightSet = useMemo(
+    () => new Set(highlightNodeIds ?? []),
+    [highlightNodeIds],
+  );
 
   const nodes = diagram?.nodes ?? [];
   const edges = diagram?.edges ?? [];
@@ -154,7 +166,7 @@ export const ArchitectureDiagramView: React.FC<ArchitectureDiagramViewProps> = (
 
   return (
     <section
-      data-testid="architecture-diagram"
+      data-testid={testId}
       aria-label={title || 'System architecture diagram'}
       className={className}
       style={{
@@ -164,22 +176,36 @@ export const ArchitectureDiagramView: React.FC<ArchitectureDiagramViewProps> = (
         boxSizing: 'border-box',
         backgroundColor: '#FAF9F6',
         border: '1px solid #E6E2D8',
-        borderRadius: 16,
-        padding: '16px 14px',
+        borderRadius: compact ? 14 : 16,
+        padding: compact ? '12px 10px' : '16px 14px',
         fontFamily: FONT_SANS,
       }}
     >
-      {title && (
-        <div
-          style={{
-            fontSize: 13.5,
-            fontWeight: 700,
-            color: '#1A1917',
-            marginBottom: 12,
-            paddingLeft: 4,
-          }}
-        >
-          {title}
+      {(title || caption) && (
+        <div style={{ marginBottom: compact ? 8 : 12, paddingLeft: 4 }}>
+          {title && (
+            <div
+              style={{
+                fontSize: compact ? 12.5 : 13.5,
+                fontWeight: 700,
+                color: '#1A1917',
+              }}
+            >
+              {title}
+            </div>
+          )}
+          {caption && (
+            <div
+              style={{
+                fontSize: 12,
+                color: '#6B665E',
+                marginTop: 2,
+                lineHeight: 1.4,
+              }}
+            >
+              {caption}
+            </div>
+          )}
         </div>
       )}
 
@@ -191,8 +217,8 @@ export const ArchitectureDiagramView: React.FC<ArchitectureDiagramViewProps> = (
           WebkitOverflowScrolling: 'touch',
           backgroundColor: '#FFFFFF',
           border: '1px solid #EAE5DC',
-          borderRadius: 14,
-          padding: '10px 8px',
+          borderRadius: compact ? 12 : 14,
+          padding: compact ? '8px 6px' : '10px 8px',
           boxSizing: 'border-box',
         }}
       >
@@ -336,11 +362,12 @@ export const ArchitectureDiagramView: React.FC<ArchitectureDiagramViewProps> = (
           {/* Component pills */}
           {positionedNodes.map(({ node, cx, cy, w, h }) => {
             const theme = TIER_THEMES[node.tier];
+            const isHighlighted = highlightSet.has(node.id);
             const x = cx - w / 2;
             const y = cy - h / 2;
 
             return (
-              <g key={node.id} data-arch-node={node.id}>
+              <g key={node.id} data-arch-node={node.id} data-highlighted={isHighlighted ? 'true' : undefined}>
                 <title>{`${node.label}${node.sub ? ` — ${node.sub}` : ''} (${node.tier})`}</title>
                 <rect
                   x={x}
@@ -348,10 +375,33 @@ export const ArchitectureDiagramView: React.FC<ArchitectureDiagramViewProps> = (
                   width={w}
                   height={h}
                   rx={14}
-                  fill={theme.pillFill}
-                  stroke={theme.pillStroke}
-                  strokeWidth={1.8}
+                  fill={isHighlighted ? '#FDF1EC' : theme.pillFill}
+                  stroke={isHighlighted ? '#C85A32' : theme.pillStroke}
+                  strokeWidth={isHighlighted ? 2.4 : 1.8}
                 />
+                {isHighlighted && (
+                  <g>
+                    <rect
+                      x={x + w - 38}
+                      y={y - 9}
+                      width={34}
+                      height={16}
+                      rx={8}
+                      fill="#C85A32"
+                    />
+                    <text
+                      x={x + w - 21}
+                      y={y + 2.5}
+                      textAnchor="middle"
+                      fill="#FFFFFF"
+                      fontSize={8.5}
+                      fontWeight={700}
+                      fontFamily={FONT_SANS}
+                    >
+                      NEW
+                    </text>
+                  </g>
+                )}
                 <text
                   x={cx}
                   y={node.sub ? cy - 4 : cy + 4}

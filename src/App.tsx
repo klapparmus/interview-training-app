@@ -191,6 +191,7 @@ export function App(): React.ReactElement {
       updater: (prev: DrillCodingProgress) => DrillCodingProgress,
     ) => {
       let newlyCompleted = false;
+      let newlyChecked = false;
       setProgress((prev) => {
         const current: DrillCodingProgress = prev.codingDrills[drillId] ?? {
           code: starterCode,
@@ -200,6 +201,8 @@ export function App(): React.ReactElement {
         const nextDrill = updater(current);
         if (nextDrill.completed && !current.completed) {
           newlyCompleted = true;
+        } else if (nextDrill.checked && !current.checked) {
+          newlyChecked = true;
         }
         return markTodayActive({
           ...prev,
@@ -211,6 +214,8 @@ export function App(): React.ReactElement {
       });
       if (newlyCompleted) {
         showToast('Drill mastered • Saved on device');
+      } else if (newlyChecked) {
+        showToast('Checked • Saved on device');
       }
     },
     [showToast],

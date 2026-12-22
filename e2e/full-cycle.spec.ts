@@ -224,7 +224,8 @@ test.describe('Full-Cycle E2E Interview Walkthrough', () => {
     await checkBtn.click();
     const correctionsPanel = page.getByTestId('corrections-panel');
     await expect(correctionsPanel).toBeVisible({ timeout: 55_000 });
-    await expect(correctionsPanel).toContainText(/Close the open '\('|small Python fix needed/i);
+    await expect(correctionsPanel).toContainText(/Close the open '\('/i);
+    await expect(correctionsPanel).toContainText('def broken_fn(x):');
     await expect(page.getByText('Python Syntax Error')).toHaveCount(0);
 
     // Visual DS Trace + Python 3 Perfect Solution visible & synced
@@ -269,6 +270,14 @@ test.describe('Full-Cycle E2E Interview Walkthrough', () => {
     await expect(startFollowUpsBtn).toBeVisible();
     await startFollowUpsBtn.click();
 
+    // Verify Twist badge wraps cleanly inside mobile viewport (Issue #8 regression)
+    const twistBadge = page.locator('.badge-wrap', { hasText: /Twist:/i }).first();
+    await expect(twistBadge).toBeVisible();
+    const twistBox = await twistBadge.boundingBox();
+    const vpWidth = await page.evaluate(() => window.innerWidth);
+    expect(twistBox).not.toBeNull();
+    expect(twistBox!.x + twistBox!.width).toBeLessThanOrEqual(vpWidth + 1);
+
     if (isMobileProject) {
       const writeCodeBtn = page.getByTestId('write-followup-code-btn');
       await expect(writeCodeBtn).toBeVisible();
@@ -282,11 +291,12 @@ test.describe('Full-Cycle E2E Interview Walkthrough', () => {
       { label: 'Follow-Up Quick-Key Toolbar', locator: page.getByTestId('quick-key-toolbar') },
     ]);
 
-    // Tap Check on Follow-Up 1 -> plain-English corrections + Perfect Follow-Up Solution + Next Follow-Up CTA
+    // Tap Check on Follow-Up 1 -> plain-English corrections (accurate follow-up copy!) + Perfect Follow-Up Solution
     await drillCheckBtn.click();
     const drillCorrections = page.getByTestId('drill-corrections-panel');
     await expect(drillCorrections).toBeVisible({ timeout: 30_000 });
     await expect(page.getByText('Python Syntax Error')).toHaveCount(0);
+    await expect(drillCorrections).not.toContainText(/data structure drawing|jump into the follow-up drills/i);
     await expect(
       page.getByRole('heading', { name: 'Perfect Follow-Up Solution (Python 3)' }),
     ).toBeVisible();
@@ -296,11 +306,11 @@ test.describe('Full-Cycle E2E Interview Walkthrough', () => {
     await nextFollowUpBtn.click();
     await expect(page.getByText(/Follow-Up 2 of 3/i).first()).toBeVisible();
 
-    // 8. Return to Solution -> Dashboard & reload -> verify localStorage persistence
+    // 8. Return to Solution -> Dashboard & reload -> verify localStorage persistence & honest 0/150 mastered count on stub drill
     await page.getByRole('button', { name: /Solution/i }).first().click();
     await page.getByRole('button', { name: 'Dashboard' }).click();
     await expect(page.getByText('1/60')).toBeVisible();
-    await expect(page.getByText('1/150')).toBeVisible();
+    await expect(page.getByText('0/150')).toBeVisible();
     await expect(
       page.getByRole('button', { name: 'Review Coding Session' }),
     ).toBeVisible();
@@ -393,12 +403,29 @@ test.describe('Full-Cycle E2E Interview Walkthrough', () => {
       await expectNoHorizontalOverflow(page);
     }
 
+    // Bigger full-width Design Answer Box (default >=110px tall, >=85% width on mobile, Expand Box >=220px tall)
+    const textarea = page.getByTestId('design-answer-textarea');
+    await expect(textarea).toBeVisible();
+    const defaultBox = await textarea.boundingBox();
+    expect(defaultBox).not.toBeNull();
+    expect(defaultBox!.height).toBeGreaterThanOrEqual(110);
+    if (isMobileProject) {
+      const vpWidth = await page.evaluate(() => window.innerWidth);
+      expect(defaultBox!.width).toBeGreaterThanOrEqual(vpWidth * 0.85);
+    }
+
+    const expandToggle = page.getByTestId('toggle-expand-composer');
+    await expandToggle.click();
+    const expandedBox = await textarea.boundingBox();
+    expect(expandedBox).not.toBeNull();
+    expect(expandedBox!.height).toBeGreaterThanOrEqual(220);
+    await expandToggle.click();
+
     const composer = page.locator('.design-composer-wrap');
     const firstQuickChip = composer.locator('.scroll-strip button').first();
     await expect(firstQuickChip).toBeVisible();
     await firstQuickChip.click();
 
-    const textarea = page.getByLabel('Your system design interview response');
     const seededText = await textarea.inputValue();
     expect(seededText.trim().length).toBeGreaterThan(0);
 
@@ -410,6 +437,13 @@ test.describe('Full-Cycle E2E Interview Walkthrough', () => {
     await expect(candidateBubbles).toHaveCount(1);
     await expect(interviewerBubbles).toHaveCount(2);
 
+    // Live Interviewer Whiteboard Diagram drawn directly inside chat showing how candidate's components connect!
+    const liveChatDiagram = page.getByTestId('interviewer-live-diagram').first();
+    await expect(liveChatDiagram).toBeVisible();
+    await expect(liveChatDiagram.locator('svg')).toBeVisible();
+    expect(await liveChatDiagram.locator('[data-arch-node]').count()).toBeGreaterThanOrEqual(3);
+    expect(await liveChatDiagram.locator('svg path').count()).toBeGreaterThan(0);
+
     await textarea.fill(
       'For high-level APIs and schema, I would define Python @dataclass contracts for EvalRequest and PolicyVerdict, route synchronous low-latency safety checks through gRPC workers, fan out audit logs asynchronously via Kafka into Postgres/ClickHouse, and isolate noisy tenants with per-org quotas and circuit breakers.',
     );
@@ -417,6 +451,19 @@ test.describe('Full-Cycle E2E Interview Walkthrough', () => {
 
     await expect(candidateBubbles).toHaveCount(2);
     await expect(interviewerBubbles).toHaveCount(3);
+    // Updated diagram highlights newly added components
+    const latestChatDiagram = page.getByTestId('interviewer-live-diagram').last();
+    await expect(latestChatDiagram).toBeVisible();
+    expect(await latestChatDiagram.locator('[data-highlighted="true"]').count()).toBeGreaterThan(0);
+
+    // Flip to dedicated Live Diagram tab & verify full-width whiteboard
+    const whiteboardTab = page.getByTestId('design-view-whiteboard');
+    await expect(whiteboardTab).toContainText(/Live Diagram \(\d+\)/);
+    await whiteboardTab.click();
+    const fullWhiteboard = page.getByTestId('live-whiteboard-diagram');
+    await expect(fullWhiteboard).toBeVisible();
+    expect(await fullWhiteboard.locator('[data-arch-node]').count()).toBeGreaterThanOrEqual(5);
+
     if (isMobileProject) {
       await expectNoHorizontalOverflow(page);
     }
@@ -427,6 +474,11 @@ test.describe('Full-Cycle E2E Interview Walkthrough', () => {
     await expect(rubric).toBeVisible();
     await expect(rubric.getByText(/Criteria Hit/)).toBeVisible();
     expect(await rubric.locator('input[type="checkbox"]').count()).toBeGreaterThan(0);
+
+    // Candidate's live whiteboard + Reference Architecture both shown for comparison
+    const candidateFinalBoard = page.getByTestId('candidate-final-whiteboard');
+    await expect(candidateFinalBoard).toBeVisible();
+    expect(await candidateFinalBoard.locator('[data-arch-node]').count()).toBeGreaterThanOrEqual(5);
 
     const archDiagram = page.getByTestId('architecture-diagram');
     await expect(archDiagram).toBeVisible();
@@ -443,6 +495,15 @@ test.describe('Full-Cycle E2E Interview Walkthrough', () => {
         name: /Reinforce This Pattern: 2 Similar Design Drills/i,
       }),
     ).toBeVisible();
+
+    // Verify Design Drill Twist badge stays strictly inside mobile width
+    const designTwistBadge = page.locator('.badge-wrap', { hasText: /Twist:/i }).first();
+    await expect(designTwistBadge).toBeVisible();
+    const dtBox = await designTwistBadge.boundingBox();
+    const innerW = await page.evaluate(() => window.innerWidth);
+    expect(dtBox).not.toBeNull();
+    expect(dtBox!.x + dtBox!.width).toBeLessThanOrEqual(innerW + 1);
+
     await page.getByRole('button', { name: 'Reveal Drill Answer' }).first().click();
     await expect(page.getByText('Drill Reference Answer').first()).toBeVisible();
     await expect(page.getByText('Key Trade-Offs:').first()).toBeVisible();

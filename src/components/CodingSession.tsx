@@ -628,12 +628,19 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
         report = undefined;
       }
 
+      const passedAll = Boolean(
+        report &&
+          report.status === 'ok' &&
+          report.totalCount > 0 &&
+          report.passedCount === report.totalCount,
+      );
+
       onUpdateDrillProgress(drill.id, (prev) => ({
         ...prev,
         lastRun: report,
         checked: true,
         revealed: true,
-        completed: true,
+        completed: prev.completed || passedAll,
       }));
       setEditingDrillId(null);
       window.scrollTo?.({ top: 0 });
@@ -696,9 +703,9 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
             <div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
                 <span className="badge badge-terracotta">{problem.difficulty}</span>
-                <span className="badge badge-neutral">{problem.sourceTag}</span>
-                <span className="badge badge-neutral">{problem.bookAnchor}</span>
-                <span className="badge badge-neutral">DS: {problem.dsLabel}</span>
+                <span className="badge badge-neutral badge-wrap">{problem.sourceTag}</span>
+                <span className="badge badge-neutral badge-wrap">{problem.bookAnchor}</span>
+                <span className="badge badge-neutral badge-wrap">DS: {problem.dsLabel}</span>
               </div>
               <h1
                 className="font-display"
@@ -1229,6 +1236,7 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
       insight: activeDrill.perfectSolution.insight,
       userCode: drillState.code,
       runReport: drillState.lastRun,
+      context: 'followup',
     });
 
     const handleSelectDrill = (idx: number) => {
@@ -1282,12 +1290,14 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
                   : '1px solid var(--border)',
                 backgroundColor: selected
                   ? 'var(--accent-soft)'
-                  : st.checked
+                  : st.completed
                     ? 'var(--sage-soft)'
-                    : 'var(--surface)',
+                    : st.checked
+                      ? 'var(--surface-tint)'
+                      : 'var(--surface)',
                 color: selected
                   ? 'var(--accent)'
-                  : st.checked
+                  : st.completed
                     ? 'var(--sage)'
                     : 'var(--ink-secondary)',
                 display: 'inline-flex',
@@ -1300,7 +1310,7 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
               }}
             >
               <span>Follow-Up {idx + 1}</span>
-              {st.checked && <CheckCircle2 size={14} aria-hidden="true" />}
+              {st.completed && <CheckCircle2 size={14} aria-hidden="true" />}
             </button>
           );
         })}
@@ -1394,7 +1404,11 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
                         Follow-Up {activeDrillIndex + 1} of {totalDrills}
                       </span>
                       <span className="badge badge-neutral">{activeDrill.difficulty}</span>
-                      <span className="badge badge-neutral">Twist: {activeDrill.twist}</span>
+                      <span className="badge badge-neutral badge-wrap">
+                        <span>
+                          <strong>Twist:</strong> <RichInlineText text={activeDrill.twist} />
+                        </span>
+                      </span>
                     </div>
                     <h1 className="font-display" style={{ fontSize: 19, lineHeight: 1.35 }}>
                       {activeDrill.title}
@@ -1587,8 +1601,12 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
 
             <div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 6 }}>
-                <span className="badge badge-neutral">Twist: {activeDrill.twist}</span>
                 <span className="badge badge-neutral">{activeDrill.difficulty}</span>
+                <span className="badge badge-neutral badge-wrap">
+                  <span>
+                    <strong>Twist:</strong> <RichInlineText text={activeDrill.twist} />
+                  </span>
+                </span>
               </div>
               <h1 className="font-display" style={{ fontSize: 'clamp(20px, 4.5vw, 25px)' }}>
                 {activeDrill.title}
@@ -1877,7 +1895,7 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
               <span className="badge badge-terracotta">
                 Day {problem.day} • Review & Corrections
               </span>
-              <span className="badge badge-neutral">{problem.bookAnchor}</span>
+              <span className="badge badge-neutral badge-wrap">{problem.bookAnchor}</span>
             </div>
             <h1 className="font-display" style={{ fontSize: 'clamp(21px, 4.5vw, 27px)' }}>
               {problem.title}

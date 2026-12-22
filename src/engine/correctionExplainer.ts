@@ -59,6 +59,47 @@ function looksUnfinishedStub(userCode: string, starterCode: string): boolean {
   return meaningfulLines.length === 0;
 }
 
+function findUnclosedDelimiter(
+  line: string,
+): { open: '(' | '[' | '{'; close: ')' | ']' | '}' } | null {
+  const stack: Array<'(' | '[' | '{'> = [];
+  let inQuote: '"' | "'" | null = null;
+  let escaped = false;
+
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (inQuote) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === inQuote) {
+        inQuote = null;
+      }
+      continue;
+    }
+    if (ch === '#') break;
+    if (ch === '"' || ch === "'") {
+      inQuote = ch;
+      continue;
+    }
+    if (ch === '(' || ch === '[' || ch === '{') {
+      stack.push(ch);
+    } else if (ch === ')' && stack[stack.length - 1] === '(') {
+      stack.pop();
+    } else if (ch === ']' && stack[stack.length - 1] === '[') {
+      stack.pop();
+    } else if (ch === '}' && stack[stack.length - 1] === '{') {
+      stack.pop();
+    }
+  }
+
+  const lastOpen = stack[stack.length - 1];
+  if (!lastOpen) return null;
+  const close = lastOpen === '(' ? ')' : lastOpen === '[' ? ']' : '}';
+  return { open: lastOpen, close };
+}
+
 function explainSyntaxSlip(
   userCode: string,
   errorMessage: string,
@@ -68,12 +109,64 @@ function explainSyntaxSlip(
   const rawLine = lineNo ? getLine(userCode, lineNo) : undefined;
   const trimmed = rawLine?.trim() ?? '';
   const lowerErr = errorMessage.toLowerCase();
+  const isBlockHeader = /^(def|class|if|elif|else|for|while|try|except|finally|with)\b/.test(
+    trimmed,
+  );
+  const unclosedOnLine = rawLine ? findUnclosedDelimiter(rawLine) : null;
 
-  // 1. Missing colon after block header
+  // 1. Unclosed parenthesis / bracket / brace (MUST run before missing-colon check!)
+  if (
+    unclosedOnLine !== null ||
+    lowerErr.includes('was never closed') ||
+    lowerErr.includes('unexpected eof') ||
+    lowerErr.includes('unmatched')
+  ) {
+    const openChar =
+      unclosedOnLine?.open ??
+      (lowerErr.includes("'('")
+        ? '('
+        : lowerErr.includes("'['")
+          ? '['
+          : lowerErr.includes("'{'")
+            ? '{'
+            : '(');
+    const closeChar = openChar === '(' ? ')' : openChar === '[' ? ']' : '}';
+    const rawTrimmedEnd = rawLine?.trimEnd() ?? '';
+    const hadTrailingColon = rawTrimmedEnd.endsWith(':');
+    const baseWithoutColon = hadTrailingColon
+      ? rawTrimmedEnd.slice(0, -1).trimEnd()
+      : rawTrimmedEnd;
+    const needsColon = isBlockHeader || hadTrailingColon;
+    const alsoMissingColon = isBlockHeader && !hadTrailingColon;
+
+    const title = lineNo
+      ? alsoMissingColon
+        ? `Close the open '${openChar}' and add ':' on line ${lineNo}`
+        : hadTrailingColon
+          ? `Close the open '${openChar}' before ':' on line ${lineNo}`
+          : `Close the open '${openChar}' on line ${lineNo}`
+      : `Close an unclosed '${openChar}' bracket`;
+
+    const explanation = alsoMissingColon
+      ? `Every opening '${openChar}' needs a matching '${closeChar}', and Python block headers end with ':'. Close the '${closeChar}' first, then add ':' at the end.`
+      : `Every opening '${openChar}' needs a matching '${closeChar}' before Python can read the rest of your function. Tip: use the () / [] / {} quick-keys above the keyboard so pairs stay balanced automatically.`;
+
+    return {
+      id: 'fix-unclosed-bracket',
+      category: 'structure',
+      title,
+      explanation,
+      yourSnippet: rawLine ? `Line ${lineNo}: ${rawLine}` : undefined,
+      suggestedFix: rawLine
+        ? `${baseWithoutColon}${closeChar}${needsColon ? ':' : ''}`
+        : undefined,
+    };
+  }
+
+  // 2. Missing colon after block header (only when delimiters on this line are balanced)
   if (
     lowerErr.includes("expected ':'") ||
-    (/^(def|class|if|elif|else|for|while|try|except|finally|with)\b/.test(trimmed) &&
-      !trimmed.endsWith(':'))
+    (isBlockHeader && !trimmed.endsWith(':'))
   ) {
     return {
       id: 'fix-missing-colon',
@@ -85,36 +178,6 @@ function explainSyntaxSlip(
         'Python requires a colon at the end of every def, class, if, for, or while header before the indented block starts.',
       yourSnippet: rawLine ? `Line ${lineNo}: ${rawLine}` : undefined,
       suggestedFix: rawLine ? `${rawLine.trimEnd()}:` : undefined,
-    };
-  }
-
-  // 2. Unclosed parenthesis / bracket / brace
-  if (
-    lowerErr.includes('was never closed') ||
-    lowerErr.includes('unexpected eof') ||
-    lowerErr.includes('unmatched')
-  ) {
-    const openChar = lowerErr.includes("'('")
-      ? '('
-      : lowerErr.includes("'['")
-        ? '['
-        : lowerErr.includes("'{'")
-          ? '{'
-          : '(';
-    const closeChar = openChar === '(' ? ')' : openChar === '[' ? ']' : '}';
-    const needsColon =
-      /^(def|class|if|elif|for|while)\b/.test(trimmed) && !trimmed.endsWith(':');
-    return {
-      id: 'fix-unclosed-bracket',
-      category: 'structure',
-      title: lineNo
-        ? `Close the open '${openChar}' on line ${lineNo}`
-        : `Close an unclosed '${openChar}' bracket`,
-      explanation: `Every opening '${openChar}' needs a matching '${closeChar}' before Python can read the rest of your function. Tip: use the () / [] / {} quick-keys above the keyboard so pairs stay balanced automatically.`,
-      yourSnippet: rawLine ? `Line ${lineNo}: ${rawLine}` : undefined,
-      suggestedFix: rawLine
-        ? `${rawLine.trimEnd()}${closeChar}${needsColon ? ':' : ''}`
-        : undefined,
     };
   }
 
@@ -277,6 +340,7 @@ export function buildCorrectionReport(params: {
   insight: string;
   userCode: string;
   runReport?: PythonRunReport;
+  context?: 'main' | 'followup';
 }): CorrectionReport {
   const {
     starterCode,
@@ -285,8 +349,10 @@ export function buildCorrectionReport(params: {
     insight,
     userCode,
     runReport,
+    context = 'main',
   } = params;
 
+  const isFollowUp = context === 'followup';
   const isStub = looksUnfinishedStub(userCode, starterCode);
   const totalCount = runReport?.totalCount ?? 0;
   const passedCount = runReport?.passedCount ?? 0;
@@ -311,8 +377,9 @@ export function buildCorrectionReport(params: {
     return {
       verdict: 'incomplete',
       headline: 'Here is how to build the solution step by step',
-      summary:
-        'Walk through the step-by-step data structure drawing and Perfect Solution below, then jump into the follow-up drills to practice writing it from scratch.',
+      summary: isFollowUp
+        ? 'Study the Perfect Follow-Up Solution below, then tap Edit & Re-Check Follow-Up to try it yourself or move on to the next twist.'
+        : 'Walk through the step-by-step data structure drawing and Perfect Solution below, then jump into the follow-up drills to practice writing it from scratch.',
       passedCount: 0,
       totalCount,
       corrections,
@@ -324,9 +391,12 @@ export function buildCorrectionReport(params: {
   if (!runReport) {
     return {
       verdict: 'needs_corrections',
-      headline: 'Compare your draft against the Perfect Solution',
-      summary:
-        'Local Python checks were unavailable on this run. Review the key pitfalls below alongside the Perfect Solution, then lock it in with follow-up drills.',
+      headline: isFollowUp
+        ? 'Compare your draft against the Perfect Follow-Up Solution'
+        : 'Compare your draft against the Perfect Solution',
+      summary: isFollowUp
+        ? 'Local Python checks were unavailable on this run. Review the key pitfalls below alongside the Perfect Follow-Up Solution.'
+        : 'Local Python checks were unavailable on this run. Review the key pitfalls below alongside the Perfect Solution, then lock it in with follow-up drills.',
       passedCount: 0,
       totalCount: 0,
       corrections: pitfalls.slice(0, 3).map((p, idx) => ({
@@ -344,8 +414,9 @@ export function buildCorrectionReport(params: {
     return {
       verdict: 'needs_corrections',
       headline: 'Correction needed: make sure your loop terminates',
-      summary:
-        'Your code ran past the 5-second limit (usually a loop pointer that never advances or missing base case). Fix the termination step below, then practice the follow-up drills.',
+      summary: isFollowUp
+        ? 'Your code ran past the 5-second limit (usually a loop pointer that never advances or missing base case). Fix the termination step below and re-check.'
+        : 'Your code ran past the 5-second limit (usually a loop pointer that never advances or missing base case). Fix the termination step below, then practice the follow-up drills.',
       passedCount: 0,
       totalCount,
       corrections: [
@@ -392,8 +463,9 @@ export function buildCorrectionReport(params: {
     return {
       verdict: 'needs_corrections',
       headline: '1 small Python fix needed — here is the exact correction',
-      summary:
-        'No worries about typing syntax on a phone screen. Here is the exact line to adjust and why, followed by the full Perfect Solution and visual trace.',
+      summary: isFollowUp
+        ? 'No worries about typing syntax on a phone screen. Here is the exact line to adjust and why, followed by the Perfect Follow-Up Solution.'
+        : 'No worries about typing syntax on a phone screen. Here is the exact line to adjust and why, followed by the full Perfect Solution and visual trace.',
       passedCount: 0,
       totalCount,
       corrections: [syntaxCorrection, ...extraPitfall],
@@ -410,8 +482,9 @@ export function buildCorrectionReport(params: {
     return {
       verdict: 'needs_corrections',
       headline: '1 logic adjustment needed — here is what to fix',
-      summary:
-        'Your Python structure parsed cleanly, and hit a runtime edge case during evaluation. Review the correction below and compare with the Perfect Solution.',
+      summary: isFollowUp
+        ? 'Your Python structure parsed cleanly, and hit a runtime edge case during evaluation. Review the correction below and compare with the Perfect Follow-Up Solution.'
+        : 'Your Python structure parsed cleanly, and hit a runtime edge case during evaluation. Review the correction below and compare with the Perfect Solution.',
       passedCount: 0,
       totalCount,
       corrections: [
@@ -439,8 +512,9 @@ export function buildCorrectionReport(params: {
     return {
       verdict: 'solid',
       headline: `All ${passedCount} of ${totalCount} checks passed — solid solution!`,
-      summary:
-        'Your Python implementation handled every visible and hidden edge case. Skim the visual trace & complexity notes below, then start the follow-up drills to cement the pattern.',
+      summary: isFollowUp
+        ? 'Your Python implementation handled every edge case on this follow-up twist. Move on to the next follow-up whenever you are ready.'
+        : 'Your Python implementation handled every visible and hidden edge case. Skim the visual trace & complexity notes below, then start the follow-up drills to cement the pattern.',
       passedCount,
       totalCount,
       corrections: pitfalls.slice(0, 2).map((pitfall, idx) => ({
@@ -449,10 +523,12 @@ export function buildCorrectionReport(params: {
         title: `Staff+ polish check #${idx + 1}`,
         explanation: pitfall,
       })),
-      strengths: [
-        `Passed all ${passedCount} behavioral and boundary checks in ${runReport.durationMs} ms.`,
-        'Ready to reinforce the pattern across the 3 similar follow-up problems.',
-      ],
+      strengths: isFollowUp
+        ? [`Passed all ${passedCount} behavioral and boundary checks in ${runReport.durationMs} ms.`]
+        : [
+            `Passed all ${passedCount} behavioral and boundary checks in ${runReport.durationMs} ms.`,
+            'Ready to reinforce the pattern across the 3 similar follow-up problems.',
+          ],
     };
   }
 
@@ -478,7 +554,9 @@ export function buildCorrectionReport(params: {
     summary:
       passed.length > 0
         ? `You already nailed ${passed.length}/${totalCount} scenarios. Here is exactly what to adjust for the remaining ${failed.length} edge ${failed.length === 1 ? 'case' : 'cases'}:`
-        : 'Your code ran cleanly — review the concrete corrections below and compare with the Perfect Solution, then cement the pattern with follow-up drills.',
+        : isFollowUp
+          ? 'Your code ran cleanly — review the concrete corrections below and compare with the Perfect Follow-Up Solution.'
+          : 'Your code ran cleanly — review the concrete corrections below and compare with the Perfect Solution, then cement the pattern with follow-up drills.',
     passedCount,
     totalCount,
     corrections,

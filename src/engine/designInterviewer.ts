@@ -1,6 +1,10 @@
-import type { SystemDesignProblem } from '../types/curriculum';
+import type { ArchDiagram, SystemDesignProblem } from '../types/curriculum';
 import type { AppSettings, ChatTurn } from '../types/state';
 import { askGeminiDesignTurn, redactApiKey } from './geminiClient';
+import {
+  buildCandidateDiagramUpdate,
+  parseGeminiDiagramResponse,
+} from './liveDiagramBuilder';
 
 export interface RubricEvaluation {
   hitIds: string[];
@@ -23,6 +27,9 @@ export interface DesignTurnResult {
   probedGap?: string;
   fallbackReason?: string;
   rubric: RubricEvaluation;
+  diagram?: ArchDiagram;
+  diagramCaption?: string;
+  newNodeIds?: string[];
 }
 
 function normalizeForMatch(text: string): string {
@@ -219,6 +226,17 @@ export async function runDesignTurn(
   const stage = problem.stages[clampedIndex];
   const { fullTranscript } = buildStageCandidateTexts(stage.stage, transcript, candidateMessage);
 
+  // Locate previous interviewer whiteboard snapshot (if any) to highlight newly added components
+  let previousDiagram: ArchDiagram | undefined;
+  for (let i = transcript.length - 1; i >= 0; i -= 1) {
+    if (transcript[i].role === 'interviewer' && transcript[i].diagram?.nodes.length) {
+      previousDiagram = transcript[i].diagram;
+      break;
+    }
+  }
+
+  const liveUpdate = buildCandidateDiagramUpdate(fullTranscript, previousDiagram);
+
   const offline = generateOfflineInterviewerReply(
     problem,
     clampedIndex,
@@ -227,14 +245,22 @@ export async function runDesignTurn(
   );
   const rubric = evaluateRubricFromTranscript(problem, fullTranscript);
 
+  const whiteboardNote =
+    liveUpdate && liveUpdate.newNodeLabels.length > 0
+      ? `\n\nWhiteboard updated: I sketched how your ${liveUpdate.diagram.nodes.length} components connect below (added ${liveUpdate.newNodeLabels.slice(0, 3).join(', ')}${liveUpdate.newNodeLabels.length > 3 ? ` +${liveUpdate.newNodeLabels.length - 3} more` : ''}).`
+      : '';
+
   const apiKey = String(settings?.geminiApiKey ?? '').trim();
   if (!apiKey) {
     return {
-      reply: offline.reply,
+      reply: `${offline.reply}${whiteboardNote}`,
       nextStageIndex: offline.nextStageIndex,
       source: 'curated',
       probedGap: offline.probedGap,
       rubric,
+      diagram: liveUpdate?.diagram,
+      diagramCaption: liveUpdate?.caption,
+      newNodeIds: liveUpdate?.newNodeIds,
     };
   }
 
@@ -249,24 +275,40 @@ export async function runDesignTurn(
       candidateMessage,
       fetchImpl,
     );
+    const parsed = parseGeminiDiagramResponse(live.text);
+    const chosenDiagram = parsed.diagram ?? liveUpdate?.diagram;
+    const prevIds = new Set((previousDiagram?.nodes ?? []).map((n) => n.id));
+    const chosenNewIds = chosenDiagram
+      ? chosenDiagram.nodes.filter((n) => !prevIds.has(n.id)).map((n) => n.id)
+      : undefined;
+    const chosenCaption = parsed.diagram
+      ? `Live Gemini whiteboard • ${parsed.diagram.nodes.length} components, ${parsed.diagram.edges.length} connections`
+      : liveUpdate?.caption;
+
     return {
-      reply: live.text,
+      reply: parsed.cleanReply || live.text,
       nextStageIndex: offline.nextStageIndex,
       source: 'gemini',
       model: live.model,
       probedGap: offline.probedGap,
       rubric,
+      diagram: chosenDiagram,
+      diagramCaption: chosenCaption,
+      newNodeIds: chosenNewIds,
     };
   } catch (err) {
     const rawReason = err instanceof Error ? err.message : String(err ?? 'Unknown error');
     const safeReason = redactApiKey(rawReason, apiKey);
     return {
-      reply: `(Live Gemini interviewer unavailable — continuing seamlessly in curated offline mode.)\n\n${offline.reply}`,
+      reply: `(Live Gemini interviewer unavailable — continuing seamlessly in curated offline mode.)\n\n${offline.reply}${whiteboardNote}`,
       nextStageIndex: offline.nextStageIndex,
       source: 'curated',
       probedGap: offline.probedGap,
       fallbackReason: safeReason,
       rubric,
+      diagram: liveUpdate?.diagram,
+      diagramCaption: liveUpdate?.caption,
+      newNodeIds: liveUpdate?.newNodeIds,
     };
   }
 }

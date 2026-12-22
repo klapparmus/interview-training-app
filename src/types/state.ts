@@ -1,4 +1,4 @@
-import type { DesignStageKey } from './curriculum';
+import type { ArchDiagram, DesignStageKey } from './curriculum';
 
 export type SessionPhase = 'question' | 'sprint' | 'solution' | 'followups';
 
@@ -36,6 +36,9 @@ export interface ChatTurn {
   text: string;
   timestampMs: number;
   source?: 'curated' | 'gemini';
+  diagram?: ArchDiagram;
+  diagramCaption?: string;
+  newNodeIds?: string[];
 }
 
 export interface CodingProgress {

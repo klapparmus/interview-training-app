@@ -5,9 +5,13 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  Layers,
   Loader2,
+  Maximize2,
+  MessageSquare,
   Mic,
   MicOff,
+  Minimize2,
   Pause,
   Play,
   Send,
@@ -33,6 +37,7 @@ import { pauseTimer, resumeTimer, startTimer } from '../storage/progressStore';
 import { useWallClockTimer } from '../hooks/useWallClockTimer';
 import { ArchitectureDiagramView } from './ArchitectureDiagramView';
 import { PythonEditor } from './PythonEditor';
+import { RichInlineText } from './RichInlineText';
 
 export interface DesignSessionProps {
   problem: SystemDesignProblem;
@@ -110,6 +115,8 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
   onBack,
 }) => {
   const [replyDraft, setReplyDraft] = useState('');
+  const [composerExpanded, setComposerExpanded] = useState(false);
+  const [sprintView, setSprintView] = useState<'chat' | 'whiteboard'>('chat');
   const [isSending, setIsSending] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [copiedSchema, setCopiedSchema] = useState(false);
@@ -124,8 +131,20 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
 
   const speechSupported = useMemo(() => Boolean(getSpeechRecognitionCtor()), []);
 
+  const latestLiveDiagramTurn = useMemo(() => {
+    for (let i = progress.transcript.length - 1; i >= 0; i -= 1) {
+      const turn = progress.transcript[i];
+      if (turn.role === 'interviewer' && turn.diagram && turn.diagram.nodes.length > 0) {
+        return turn;
+      }
+    }
+    return null;
+  }, [progress.transcript]);
+
   useEffect(() => {
     setReplyDraft('');
+    setComposerExpanded(false);
+    setSprintView('chat');
     setGeminiError(null);
     return () => {
       try {
@@ -138,12 +157,12 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
     };
   }, [problem.id]);
 
-  // Smooth scroll transcript to newest turn
+  // Smooth scroll transcript to newest turn when in chat view
   useEffect(() => {
-    if (progress.phase === 'sprint') {
+    if (progress.phase === 'sprint' && sprintView === 'chat') {
       transcriptEndRef.current?.scrollIntoView?.({ behavior: 'smooth' });
     }
-  }, [progress.transcript.length, progress.phase]);
+  }, [progress.transcript.length, progress.phase, sprintView]);
 
   const handleFinishSprint = useCallback(() => {
     const now = Date.now();
@@ -160,6 +179,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
         completedAtMs: prev.completedAtMs ?? now,
       };
     });
+    window.scrollTo?.({ top: 0 });
   }, [onUpdateProgress, problem]);
 
   const timerSnapshot = useWallClockTimer(
@@ -192,6 +212,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
         transcript: seededTranscript,
       };
     });
+    setSprintView('chat');
   };
 
   const handleTogglePause = (): void => {
@@ -264,6 +285,8 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
 
     setIsSending(true);
     setReplyDraft('');
+    setComposerExpanded(false);
+    setSprintView('chat');
 
     const now = Date.now();
     const candidateTurn: ChatTurn = {
@@ -302,6 +325,9 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
         text: result.reply,
         timestampMs: Date.now(),
         source: result.source,
+        diagram: result.diagram,
+        diagramCaption: result.diagramCaption,
+        newNodeIds: result.newNodeIds,
       };
 
       onUpdateProgress((prev) => ({
@@ -397,8 +423,8 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
             <div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
                 <span className="badge badge-terracotta">{problem.difficulty}</span>
-                <span className="badge badge-neutral">{problem.sourceTag}</span>
-                <span className="badge badge-neutral">{problem.bookAnchor}</span>
+                <span className="badge badge-neutral badge-wrap">{problem.sourceTag}</span>
+                <span className="badge badge-neutral badge-wrap">{problem.bookAnchor}</span>
               </div>
               <h1
                 className="font-display"
@@ -416,7 +442,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                 whiteSpace: 'pre-wrap',
               }}
             >
-              {problem.prompt}
+              <RichInlineText text={problem.prompt} />
             </div>
 
             {problem.contextNotes.length > 0 && (
@@ -445,7 +471,9 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                   }}
                 >
                   {problem.contextNotes.map((note, idx) => (
-                    <li key={idx}>{note}</li>
+                    <li key={idx}>
+                      <RichInlineText text={note} />
+                    </li>
                   ))}
                 </ul>
               </div>
@@ -478,8 +506,8 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                   color: 'var(--ink-muted)',
                 }}
               >
-                Interactive 4-stage Alex Xu interview • works 100% offline or with live
-                Gemini.
+                Interactive 4-stage interview with a live whiteboard diagram sketching how
+                your components connect.
               </p>
             </div>
           </article>
@@ -489,77 +517,69 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
   }
 
   // =========================================================================
-  // PHASE 2: 30-MIN CONVERSATIONAL STAFF+ INTERVIEW
+  // PHASE 2: 30-MIN CONVERSATIONAL STAFF+ INTERVIEW + LIVE WHITEBOARD
   // =========================================================================
   if (progress.phase === 'sprint') {
+    const isLowTime = timerSnapshot.remainingMs <= 5 * 60 * 1000;
+    const liveNodeCount = latestLiveDiagramTurn?.diagram?.nodes.length ?? 0;
+
     return (
       <div style={{ minHeight: '100dvh', display: 'flex', flexDirection: 'column' }}>
         <style>{`@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }`}</style>
 
-        {/* Sticky Top Bar */}
-        <header className="sticky-topbar">
-          <div className="sticky-topbar-inner" style={{ maxWidth: 820 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+        {/* Compact Single-Row Sticky Top Bar */}
+        <header className="sticky-topbar" style={{ padding: 'max(6px, env(safe-area-inset-top)) 10px 6px' }}>
+          <div className="sticky-topbar-inner" style={{ maxWidth: 820, gap: 6 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
               <button
                 type="button"
                 className="btn btn-ghost"
                 onClick={onBack}
                 aria-label="Back to dashboard"
-                style={{ padding: '0 10px' }}
+                style={{ padding: 0, width: 44, minWidth: 44 }}
               >
                 <ArrowLeft size={18} aria-hidden="true" />
               </button>
               <span
                 style={{
                   fontWeight: 700,
-                  fontSize: 14,
+                  fontSize: 13.5,
                   whiteSpace: 'nowrap',
                   overflow: 'hidden',
                   textOverflow: 'ellipsis',
                 }}
               >
-                Day {problem.day} Design
+                Day {problem.day}
               </span>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
               <div
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: 6,
-                  padding: '0 10px',
+                  gap: 4,
+                  padding: '0 4px 0 8px',
                   minHeight: 44,
                   borderRadius: 10,
-                  backgroundColor:
-                    timerSnapshot.remainingMs <= 5 * 60 * 1000
-                      ? 'var(--coral-soft)'
-                      : 'var(--surface)',
-                  border:
-                    timerSnapshot.remainingMs <= 5 * 60 * 1000
-                      ? '1px solid var(--coral-border)'
-                      : '1px solid var(--border-strong)',
+                  backgroundColor: isLowTime ? 'var(--coral-soft)' : 'var(--surface)',
+                  border: isLowTime
+                    ? '1px solid var(--coral-border)'
+                    : '1px solid var(--border-strong)',
                 }}
               >
                 <Clock
-                  size={15}
-                  color={
-                    timerSnapshot.remainingMs <= 5 * 60 * 1000
-                      ? 'var(--coral)'
-                      : 'var(--ink-secondary)'
-                  }
+                  size={14}
+                  color={isLowTime ? 'var(--coral)' : 'var(--ink-secondary)'}
                   aria-hidden="true"
                 />
                 <span
                   data-testid="design-timer-display"
                   className="tabular-timer"
                   style={{
-                    fontSize: 14.5,
+                    fontSize: 13.5,
                     fontWeight: 700,
-                    color:
-                      timerSnapshot.remainingMs <= 5 * 60 * 1000
-                        ? 'var(--coral)'
-                        : 'var(--ink)',
+                    color: isLowTime ? 'var(--coral)' : 'var(--ink)',
                   }}
                 >
                   {timerSnapshot.formatted}
@@ -573,11 +593,12 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                     minWidth: 44,
                     border: 'none',
                     borderRadius: 8,
-                    background: 'var(--bg-subtle)',
+                    background: 'transparent',
                     display: 'inline-flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                     cursor: 'pointer',
+                    color: 'var(--ink-secondary)',
                   }}
                 >
                   {timerSnapshot.isPaused ? (
@@ -595,18 +616,18 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                 onClick={handleFinishSprint}
                 style={{ padding: '0 12px', fontSize: 13 }}
               >
-                End & See Answer
+                End & Answer
               </button>
             </div>
           </div>
         </header>
 
-        {/* Clean 4-Dot Alex Xu Stage Progress Bar */}
+        {/* Stage Progress + Chat / Live Diagram Switcher */}
         <div
           style={{
             borderBottom: '1px solid var(--border)',
             backgroundColor: 'var(--surface)',
-            padding: '10px 16px',
+            padding: '8px 12px',
           }}
         >
           <div
@@ -614,139 +635,269 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
               maxWidth: 820,
               margin: '0 auto',
               display: 'flex',
-              alignItems: 'center',
+              flexDirection: 'column',
               gap: 8,
-              overflowX: 'auto',
             }}
-            aria-label="Alex Xu 4-stage interview progress"
           >
-            {problem.stages.map((st, idx) => {
-              const isCurrent = idx === clampedStageIdx;
-              const isPast = idx < clampedStageIdx;
-              return (
-                <div
-                  key={st.stage}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    padding: '4px 10px',
-                    borderRadius: 999,
-                    flexShrink: 0,
-                    fontSize: 12,
-                    fontWeight: isCurrent ? 700 : 600,
-                    backgroundColor: isCurrent
-                      ? 'var(--accent-soft)'
-                      : isPast
-                        ? 'var(--sage-soft)'
-                        : 'var(--bg-subtle)',
-                    color: isCurrent
-                      ? 'var(--accent)'
-                      : isPast
-                        ? 'var(--sage)'
-                        : 'var(--ink-muted)',
-                    border: isCurrent
-                      ? '1px solid var(--accent-border)'
-                      : '1px solid transparent',
-                  }}
-                >
-                  <span
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                overflowX: 'auto',
+              }}
+              aria-label="Alex Xu 4-stage interview progress"
+            >
+              {problem.stages.map((st, idx) => {
+                const isCurrent = idx === clampedStageIdx;
+                const isPast = idx < clampedStageIdx;
+                return (
+                  <div
+                    key={st.stage}
                     style={{
-                      width: 7,
-                      height: 7,
-                      borderRadius: '50%',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      padding: '4px 10px',
+                      borderRadius: 999,
+                      flexShrink: 0,
+                      fontSize: 11.5,
+                      fontWeight: isCurrent ? 700 : 600,
                       backgroundColor: isCurrent
+                        ? 'var(--accent-soft)'
+                        : isPast
+                          ? 'var(--sage-soft)'
+                          : 'var(--bg-subtle)',
+                      color: isCurrent
                         ? 'var(--accent)'
                         : isPast
                           ? 'var(--sage)'
-                          : '#C5BFB4',
+                          : 'var(--ink-muted)',
+                      border: isCurrent
+                        ? '1px solid var(--accent-border)'
+                        : '1px solid transparent',
                     }}
-                  />
-                  <span>{STAGE_SHORT_LABELS[idx] ?? st.label}</span>
-                </div>
-              );
-            })}
+                  >
+                    <span
+                      style={{
+                        width: 7,
+                        height: 7,
+                        borderRadius: '50%',
+                        backgroundColor: isCurrent
+                          ? 'var(--accent)'
+                          : isPast
+                            ? 'var(--sage)'
+                            : '#C5BFB4',
+                      }}
+                    />
+                    <span>{STAGE_SHORT_LABELS[idx] ?? st.label}</span>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div
+              role="tablist"
+              aria-label="Design workspace view"
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '1fr 1fr',
+                gap: 8,
+              }}
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={sprintView === 'chat'}
+                data-testid="design-view-chat"
+                onClick={() => setSprintView('chat')}
+                className={`mobile-tab-btn ${sprintView === 'chat' ? 'is-active' : ''}`}
+                style={{
+                  border:
+                    sprintView === 'chat'
+                      ? '1px solid var(--accent-border)'
+                      : '1px solid var(--border)',
+                  backgroundColor:
+                    sprintView === 'chat' ? 'var(--accent-soft)' : 'var(--bg)',
+                }}
+              >
+                <MessageSquare size={15} aria-hidden="true" />
+                <span>Interview Chat</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={sprintView === 'whiteboard'}
+                data-testid="design-view-whiteboard"
+                onClick={() => setSprintView('whiteboard')}
+                className={`mobile-tab-btn ${sprintView === 'whiteboard' ? 'is-active' : ''}`}
+                style={{
+                  border:
+                    sprintView === 'whiteboard'
+                      ? '1px solid var(--accent-border)'
+                      : '1px solid var(--border)',
+                  backgroundColor:
+                    sprintView === 'whiteboard' ? 'var(--accent-soft)' : 'var(--bg)',
+                }}
+              >
+                <Layers size={15} aria-hidden="true" />
+                <span>
+                  Live Diagram{liveNodeCount > 0 ? ` (${liveNodeCount})` : ''}
+                </span>
+              </button>
+            </div>
           </div>
         </div>
 
-        {/* Chat Transcript */}
+        {/* Main Sprint Content: Interview Chat OR Full-Width Live Whiteboard */}
         <main className="design-sprint-shell">
-          <div
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 14,
-              paddingBottom: 24,
-              flex: 1,
-            }}
-          >
-            {progress.transcript.map((turn) => {
-              const isInterviewer = turn.role === 'interviewer';
-              return (
-                <div
-                  key={turn.id}
-                  className={`chat-bubble ${
-                    isInterviewer
-                      ? 'chat-bubble-interviewer'
-                      : 'chat-bubble-candidate'
-                  }`}
+          {sprintView === 'whiteboard' ? (
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 14,
+                paddingBottom: 24,
+                flex: 1,
+              }}
+            >
+              {latestLiveDiagramTurn?.diagram ? (
+                <>
+                  <ArchitectureDiagramView
+                    diagram={latestLiveDiagramTurn.diagram}
+                    highlightNodeIds={latestLiveDiagramTurn.newNodeIds}
+                    title={`Live Whiteboard — Your ${problem.title} Design`}
+                    caption={latestLiveDiagramTurn.diagramCaption}
+                    testId="live-whiteboard-diagram"
+                  />
+                  <div className="card-subtle" style={{ padding: 14, fontSize: 13.5 }}>
+                    <strong style={{ color: 'var(--ink)' }}>Tip:</strong> Name new
+                    services or write explicit flows like{' '}
+                    <code className="font-mono">API Gateway -&gt; Safety Classifier -&gt; Kafka -&gt; ClickHouse</code>{' '}
+                    in the answer box below and the interviewer updates this whiteboard
+                    automatically.
+                  </div>
+                </>
+              ) : (
+                <section
+                  data-testid="live-whiteboard-empty"
+                  className="card"
+                  style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
                 >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <Layers size={18} color="var(--accent)" aria-hidden="true" />
+                    <h2 className="font-display" style={{ fontSize: 17.5 }}>
+                      Interviewer Whiteboard Ready
+                    </h2>
+                  </div>
+                  <p style={{ margin: 0, fontSize: 14, color: 'var(--ink-secondary)' }}>
+                    As soon as you mention architecture components in your reply (for
+                    example: <strong>API Gateway</strong>, <strong>Rate Limiter</strong>,{' '}
+                    <strong>Safety Classifier</strong>, <strong>Redis</strong>,{' '}
+                    <strong>Kafka</strong>, or <strong>ClickHouse</strong>), or write a
+                    flow like <code className="font-mono">Gateway -&gt; Classifier -&gt; Redis</code>,
+                    the interviewer will draw how your components fit together right here
+                    and inside the chat.
+                  </p>
+                </section>
+              )}
+            </div>
+          ) : (
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 14,
+                paddingBottom: 24,
+                flex: 1,
+              }}
+            >
+              {progress.transcript.map((turn) => {
+                const isInterviewer = turn.role === 'interviewer';
+                const hasDiagram = Boolean(
+                  isInterviewer && turn.diagram && turn.diagram.nodes.length > 0,
+                );
+
+                return (
                   <div
-                    style={{
-                      display: 'flex',
-                      flexWrap: 'wrap',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 8,
-                      marginBottom: 6,
-                      fontSize: 11.5,
-                      fontWeight: 700,
-                      color: isInterviewer ? 'var(--accent)' : 'var(--ink-muted)',
-                    }}
+                    key={turn.id}
+                    className={`chat-bubble ${
+                      isInterviewer
+                        ? 'chat-bubble-interviewer'
+                        : 'chat-bubble-candidate'
+                    } ${hasDiagram ? 'chat-bubble-with-diagram' : ''}`}
                   >
-                    <span>
-                      {isInterviewer ? 'Interviewer (Staff+ Safeguards)' : 'You (Candidate)'}
-                    </span>
-                    {isInterviewer && turn.source && (
-                      <span
-                        className="badge badge-neutral"
-                        style={{ padding: '2px 8px', fontSize: 10.5 }}
-                      >
-                        {turn.source === 'gemini' ? 'Live Gemini' : 'Curated Staff+'}
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        marginBottom: 6,
+                        fontSize: 11.5,
+                        fontWeight: 700,
+                        color: isInterviewer ? 'var(--accent)' : 'var(--ink-muted)',
+                      }}
+                    >
+                      <span>
+                        {isInterviewer ? 'Interviewer (Staff+ Safeguards)' : 'You (Candidate)'}
                       </span>
+                      {isInterviewer && turn.source && (
+                        <span
+                          className="badge badge-neutral"
+                          style={{ padding: '2px 8px', fontSize: 10.5 }}
+                        >
+                          {turn.source === 'gemini' ? 'Live Gemini' : 'Curated Staff+'}
+                        </span>
+                      )}
+                    </div>
+
+                    <div>{turn.text}</div>
+
+                    {hasDiagram && turn.diagram && (
+                      <div style={{ marginTop: 12 }}>
+                        <ArchitectureDiagramView
+                          diagram={turn.diagram}
+                          highlightNodeIds={turn.newNodeIds}
+                          compact
+                          testId="interviewer-live-diagram"
+                          title="Interviewer Whiteboard — How Your Components Fit"
+                          caption={turn.diagramCaption}
+                        />
+                      </div>
                     )}
                   </div>
-                  <div>{turn.text}</div>
+                );
+              })}
+
+              {isSending && (
+                <div
+                  className="chat-bubble chat-bubble-interviewer"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}
+                >
+                  <Loader2
+                    size={15}
+                    color="var(--accent)"
+                    aria-hidden="true"
+                    style={{ animation: 'spin 1s linear infinite' }}
+                  />
+                  <span style={{ fontSize: 13.5, color: 'var(--ink-secondary)' }}>
+                    Interviewer is updating the whiteboard & weighing trade-offs…
+                  </span>
                 </div>
-              );
-            })}
+              )}
 
-            {isSending && (
-              <div
-                className="chat-bubble chat-bubble-interviewer"
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}
-              >
-                <Loader2
-                  size={15}
-                  color="var(--accent)"
-                  aria-hidden="true"
-                  style={{ animation: 'spin 1s linear infinite' }}
-                />
-                <span style={{ fontSize: 13.5, color: 'var(--ink-secondary)' }}>
-                  Interviewer is weighing your trade-offs…
-                </span>
-              </div>
-            )}
-
-            <div ref={transcriptEndRef} />
-          </div>
+              <div ref={transcriptEndRef} />
+            </div>
+          )}
         </main>
 
-        {/* Sticky Bottom Composer */}
+        {/* Generous Full-Width Expandable Composer */}
         <div className="design-composer-wrap">
           <div className="design-composer-inner">
-            {/* Stage Quick Chips */}
-            {currentStage.quickChips.length > 0 && (
+            {/* Stage Quick Chips (hidden when expanded so writing area gets max room) */}
+            {!composerExpanded && currentStage.quickChips.length > 0 && (
               <div className="scroll-strip" style={{ padding: '2px 0' }}>
                 {currentStage.quickChips.map((chip) => (
                   <button
@@ -768,35 +919,77 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
               </div>
             )}
 
-            <div style={{ display: 'flex', alignItems: 'flex-end', gap: 8 }}>
-              <textarea
-                ref={textareaRef}
-                className="field-textarea"
-                rows={2}
-                value={replyDraft}
-                onChange={(e) => setReplyDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                    e.preventDefault();
-                    void handleSendReply();
-                  }
-                }}
-                placeholder={`Reply to ${currentStage.label}… (Ctrl/⌘+Enter to send)`}
-                aria-label="Your system design interview response"
-                style={{ flex: 1, minHeight: 52, maxHeight: 160 }}
-              />
+            {/* Full-Width Spacious Answer Textarea */}
+            <textarea
+              ref={textareaRef}
+              className="field-textarea"
+              data-testid="design-answer-textarea"
+              rows={composerExpanded ? 9 : 4}
+              value={replyDraft}
+              onChange={(e) => setReplyDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                  e.preventDefault();
+                  void handleSendReply();
+                }
+              }}
+              placeholder={`Write your ${currentStage.label.toLowerCase()} answer… Name components or flows (e.g., API Gateway -> Rate Limiter -> Redis -> Safety Classifier) and the interviewer will sketch your diagram live.`}
+              aria-label="Your system design interview response"
+              style={{
+                width: '100%',
+                minHeight: composerExpanded ? 240 : 120,
+                maxHeight: composerExpanded ? '50dvh' : 240,
+                padding: '12px 14px',
+                lineHeight: 1.55,
+              }}
+            />
 
-              {speechSupported && (
+            {/* Clean Action Row Below Full-Width Textarea */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <button
                   type="button"
-                  className={`btn ${isListening ? 'btn-danger' : 'btn-secondary'}`}
-                  onClick={handleToggleVoice}
-                  aria-label={isListening ? 'Stop voice dictation' : 'Start voice dictation'}
-                  style={{ padding: 0, width: 48, height: 48, flexShrink: 0 }}
+                  className="btn btn-secondary"
+                  data-testid="toggle-expand-composer"
+                  onClick={() => {
+                    setComposerExpanded((prev) => !prev);
+                    textareaRef.current?.focus();
+                  }}
+                  aria-label={composerExpanded ? 'Shrink answer box' : 'Expand answer box'}
+                  style={{ minHeight: 44, padding: '0 12px', fontSize: 13 }}
                 >
-                  {isListening ? <MicOff size={18} /> : <Mic size={18} />}
+                  {composerExpanded ? (
+                    <>
+                      <Minimize2 size={15} aria-hidden="true" />
+                      <span>Compact</span>
+                    </>
+                  ) : (
+                    <>
+                      <Maximize2 size={15} aria-hidden="true" />
+                      <span>Expand Box</span>
+                    </>
+                  )}
                 </button>
-              )}
+
+                {speechSupported && (
+                  <button
+                    type="button"
+                    className={`btn ${isListening ? 'btn-danger' : 'btn-secondary'}`}
+                    onClick={handleToggleVoice}
+                    aria-label={isListening ? 'Stop voice dictation' : 'Start voice dictation'}
+                    style={{ padding: 0, width: 44, minWidth: 44, height: 44, flexShrink: 0 }}
+                  >
+                    {isListening ? <MicOff size={17} /> : <Mic size={17} />}
+                  </button>
+                )}
+              </div>
 
               <button
                 type="button"
@@ -804,10 +997,10 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                 data-testid="send-design-reply"
                 disabled={!replyDraft.trim() || isSending}
                 onClick={() => void handleSendReply()}
-                style={{ minHeight: 48, padding: '0 16px', flexShrink: 0 }}
+                style={{ minHeight: 44, padding: '0 18px', flexShrink: 0 }}
               >
                 <Send size={16} aria-hidden="true" />
-                <span>Send</span>
+                <span>Send Reply</span>
               </button>
             </div>
           </div>
@@ -838,14 +1031,19 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
       <style>{`@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }`}</style>
 
       <header className="sticky-topbar">
-        <div className="sticky-topbar-inner" style={{ maxWidth: 960 }}>
-          <button type="button" className="btn btn-ghost" onClick={onBack}>
+        <div className="sticky-topbar-inner" style={{ maxWidth: 960, gap: 8 }}>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={onBack}
+            style={{ padding: '0 10px' }}
+          >
             <ArrowLeft size={17} aria-hidden="true" />
             <span>Dashboard</span>
           </button>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
             <span className="badge badge-sage">
-              {hitCount}/{problem.rubric.length} Rubric Hit
+              {hitCount}/{problem.rubric.length} Hit
             </span>
             <button
               type="button"
@@ -855,7 +1053,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
               }
               style={{ fontSize: 13, padding: '0 12px' }}
             >
-              Back to Interview
+              Back to Chat
             </button>
           </div>
         </div>
@@ -868,7 +1066,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
               <span className="badge badge-terracotta">
                 Day {problem.day} • Staff+ Design Debrief
               </span>
-              <span className="badge badge-neutral">{problem.bookAnchor}</span>
+              <span className="badge badge-neutral badge-wrap">{problem.bookAnchor}</span>
             </div>
             <h1 className="font-display" style={{ fontSize: 'clamp(21px, 4.5vw, 27px)' }}>
               {problem.title}
@@ -948,7 +1146,17 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
             </div>
           </section>
 
-          {/* 2. Architecture Flow Diagram */}
+          {/* 2A. Candidate's Live Whiteboard (if components were sketched during interview) */}
+          {latestLiveDiagramTurn?.diagram && (
+            <ArchitectureDiagramView
+              diagram={latestLiveDiagramTurn.diagram}
+              title="Your Live Whiteboard (Sketched During Interview)"
+              caption="Compare how your proposed components connect against the Staff+ reference below."
+              testId="candidate-final-whiteboard"
+            />
+          )}
+
+          {/* 2B. Reference Architecture Flow Diagram */}
           <ArchitectureDiagramView
             diagram={problem.perfectAnswer.architecture}
             title={`Reference Architecture — ${problem.title}`}
@@ -966,7 +1174,9 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
               </h3>
               <ul style={{ margin: 0, paddingLeft: 20, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 14.5 }}>
                 {problem.perfectAnswer.step1ScopeAndMath.map((line, i) => (
-                  <li key={i}>{line}</li>
+                  <li key={i}>
+                    <RichInlineText text={line} />
+                  </li>
                 ))}
               </ul>
             </div>
@@ -976,7 +1186,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                 Step 2 • High-Level Architecture & Python 3 APIs / Schema
               </h3>
               <p style={{ margin: '0 0 12px', fontSize: 14.5, lineHeight: 1.65 }}>
-                {problem.perfectAnswer.step2HighLevelSummary}
+                <RichInlineText text={problem.perfectAnswer.step2HighLevelSummary} />
               </p>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 8 }}>
@@ -1003,6 +1213,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
               <PythonEditor
                 value={problem.perfectAnswer.pythonApiAndSchema}
                 readOnly
+                lineWrap
                 showQuickKeys={false}
                 minHeight={180}
                 ariaLabel="Reference Python API and data schema"
@@ -1015,7 +1226,9 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
               </h3>
               <ul style={{ margin: 0, paddingLeft: 20, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 14.5 }}>
                 {problem.perfectAnswer.step3DeepDiveTradeoffs.map((line, i) => (
-                  <li key={i}>{line}</li>
+                  <li key={i}>
+                    <RichInlineText text={line} />
+                  </li>
                 ))}
               </ul>
             </div>
@@ -1026,7 +1239,9 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
               </h3>
               <ul style={{ margin: 0, paddingLeft: 20, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 14.5 }}>
                 {problem.perfectAnswer.step4WrapUpMindMap.map((line, i) => (
-                  <li key={i}>{line}</li>
+                  <li key={i}>
+                    <RichInlineText text={line} />
+                  </li>
                 ))}
               </ul>
             </div>
@@ -1140,7 +1355,11 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                   <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                       <span className="badge badge-terracotta">Drill {idx + 1}</span>
-                      <span className="badge badge-neutral">Twist: {drill.twist}</span>
+                      <span className="badge badge-neutral badge-wrap">
+                        <span>
+                          <strong>Twist:</strong> <RichInlineText text={drill.twist} />
+                        </span>
+                      </span>
                     </div>
                     {state.completed && (
                       <span className="badge badge-sage">
@@ -1153,7 +1372,9 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                   <h3 className="font-display" style={{ fontSize: 17 }}>
                     {drill.title}
                   </h3>
-                  <p style={{ margin: 0, fontSize: 14.5 }}>{drill.prompt}</p>
+                  <p style={{ margin: 0, fontSize: 14.5 }}>
+                    <RichInlineText text={drill.prompt} />
+                  </p>
 
                   <div
                     style={{
@@ -1164,7 +1385,8 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                       fontSize: 13.5,
                     }}
                   >
-                    <strong>Interviewer Follow-Up:</strong> {drill.interviewerPrompt}
+                    <strong>Interviewer Follow-Up:</strong>{' '}
+                    <RichInlineText text={drill.interviewerPrompt} />
                   </div>
 
                   <div>
@@ -1177,7 +1399,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                     <textarea
                       id={`drill-notes-${drill.id}`}
                       className="field-textarea"
-                      rows={3}
+                      rows={5}
                       value={state.notes}
                       onChange={(e) =>
                         onUpdateDrillProgress(drill.id, (prev) => ({
@@ -1186,6 +1408,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                         }))
                       }
                       placeholder="Jot down your back-of-the-envelope numbers, schema, and failure modes…"
+                      style={{ minHeight: 132, lineHeight: 1.55 }}
                     />
                   </div>
 
