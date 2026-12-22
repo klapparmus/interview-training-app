@@ -20,6 +20,15 @@ export default defineConfig({
   },
   projects: [
     {
+      name: 'mobile-375x667',
+      use: {
+        browserName: 'chromium',
+        viewport: { width: 375, height: 667 },
+        hasTouch: true,
+        isMobile: true,
+      },
+    },
+    {
       name: 'mobile-375',
       use: {
         browserName: 'chromium',

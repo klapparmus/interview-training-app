@@ -666,13 +666,13 @@ function renderLinkedListMapSvg(
             {edge.label && (
               <text
                 x={(x1 + x2) / 2}
-                y={y - 8}
+                y={y - 9}
                 textAnchor="middle"
                 fill="#6B665E"
-                fontSize={10}
+                fontSize={8.5}
                 fontFamily={FONT_MONO}
               >
-                {edge.label}
+                {edge.bidirectional && edge.label === 'next/prev' ? '⇄' : truncate(edge.label, 6)}
               </text>
             )}
           </g>

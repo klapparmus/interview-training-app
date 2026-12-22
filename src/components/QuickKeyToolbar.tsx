@@ -121,12 +121,13 @@ const TOOLBAR_WRAPPER_STYLE: React.CSSProperties = {
   boxSizing: 'border-box',
   backgroundColor: '#16161B',
   borderTop: '1px solid #2D2D37',
-  padding: '8px 10px',
+  padding: '6px 8px',
   overflowX: 'auto',
   overflowY: 'hidden',
   WebkitOverflowScrolling: 'touch',
   overscrollBehaviorX: 'contain',
   touchAction: 'pan-x',
+  flexShrink: 0,
 };
 
 const TOOLBAR_TRACK_STYLE: React.CSSProperties = {

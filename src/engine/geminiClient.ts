@@ -192,22 +192,22 @@ export function buildCopyableCodeCritiquePrompt(
   testReport?: PythonRunReport,
 ): string {
   return [
-    'You are an Anthropic Staff+ Safeguards & Evals interviewer reviewing my Python 3 coding solution.',
-    'Give concise, concrete feedback covering:',
-    '1. Correctness & edge cases (call out any bugs or subtle race/boundary issues).',
-    '2. Time & space complexity vs. the optimal bound.',
-    '3. Python 3 idioms, clarity, and production safeguards hygiene.',
-    '4. One concrete follow-up twist an Anthropic interviewer would ask next.',
+    'You are an Anthropic Staff+ Safeguards & Evals coach reviewing my Python 3 coding attempt.',
+    'Do not dump raw compiler jargon. Instead, show and explain concrete corrections clearly in plain English:',
+    '1. Exact corrections needed (what line or logic to change, why it matters, and the corrected Python lines).',
+    '2. Missed edge cases or invariants.',
+    '3. Time & space complexity vs. the optimal bound.',
+    '4. One quick follow-up question to make sure the pattern settles.',
     '',
     `## Problem: ${problemTitle}`,
     prompt.trim(),
     '',
-    '## My Python 3 Solution',
+    '## My Python 3 Draft',
     '```python',
-    code.trim() || '# (empty solution)',
+    code.trim() || '# (empty draft)',
     '```',
     '',
-    '## Latest Test Report',
+    '## Automated Check Summary',
     formatTestReportForPrompt(testReport),
   ].join('\n');
 }
@@ -222,9 +222,9 @@ export async function askGeminiCodeCritique(
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ text: string; model: string }> {
   const systemInstruction = [
-    'You are a pragmatic Anthropic Staff+ Software Engineer evaluating a candidate Python 3 interview solution.',
-    'Keep feedback crisp, direct, and actionable (under 220 words). Use bullet points.',
-    'Focus on: (1) correctness & missed edge cases, (2) time/space complexity vs optimal, (3) Python clarity & clean invariants, and (4) one sharp Staff+ follow-up question.',
+    'You are a calm, pragmatic Anthropic Staff+ Software Engineer coaching a candidate on their Python 3 draft.',
+    'Keep feedback crisp and friendly (under 220 words). Use short bullets.',
+    'Show and explain concrete corrections in plain English (what to change, why, and the clean Python fix), avoid raw compiler jargon, note complexity, and end with one quick follow-up check.',
   ].join(' ');
 
   const userPrompt = buildCopyableCodeCritiquePrompt(problemTitle, prompt, code, testReport);

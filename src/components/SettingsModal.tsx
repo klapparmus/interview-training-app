@@ -27,6 +27,8 @@ export interface SettingsModalProps {
   progress: PersistedProgressState;
   onImportProgress: (next: PersistedProgressState) => void;
   onResetProgress: () => void;
+  canInstallApp?: boolean;
+  onInstallApp?: () => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -37,6 +39,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   progress,
   onImportProgress,
   onResetProgress,
+  canInstallApp = false,
+  onInstallApp,
 }) => {
   const [apiKeyDraft, setApiKeyDraft] = useState(settings.geminiApiKey);
   const [modelDraft, setModelDraft] = useState(settings.geminiModel);
@@ -431,6 +435,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <strong>Android Chrome:</strong> Tap <strong>Menu (⋮)</strong> →{' '}
               <strong>Install App</strong>.
             </p>
+            {canInstallApp && onInstallApp && (
+              <div style={{ marginTop: 12 }}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => {
+                    onClose();
+                    onInstallApp();
+                  }}
+                >
+                  <Download size={16} aria-hidden="true" />
+                  <span>Install App</span>
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Section 4: Danger Zone */}

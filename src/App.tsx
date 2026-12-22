@@ -23,6 +23,8 @@ import { Dashboard, codingDayKey, designDayKey } from './components/Dashboard';
 import { CodingSession } from './components/CodingSession';
 import { DesignSession } from './components/DesignSession';
 import { SettingsModal } from './components/SettingsModal';
+import { InstallAppModal } from './components/InstallAppModal';
+import { usePwaInstall } from './hooks/usePwaInstall';
 
 type ActiveView =
   | { kind: 'dashboard' }
@@ -36,6 +38,8 @@ export function App(): React.ReactElement {
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [view, setView] = useState<ActiveView>({ kind: 'dashboard' });
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [installModalOpen, setInstallModalOpen] = useState(false);
+  const pwaInstall = usePwaInstall();
 
   // Lazy-loaded day module cache & load status
   const moduleCacheRef = useRef<Map<number, DayModule>>(new Map());
@@ -306,6 +310,15 @@ export function App(): React.ReactElement {
     showToast('Progress reset on device');
   }, [showToast]);
 
+  const handleInstallApp = useCallback(async () => {
+    const outcome = await pwaInstall.triggerInstall();
+    if (outcome === 'accepted') {
+      showToast('Interview Coach installed!');
+    } else if (outcome === 'fallback') {
+      setInstallModalOpen(true);
+    }
+  }, [pwaInstall, showToast]);
+
   const renderMainContent = (): React.ReactElement => {
     if (view.kind === 'dashboard') {
       return (
@@ -313,6 +326,9 @@ export function App(): React.ReactElement {
           summaries={DAY_SUMMARIES}
           progress={progress}
           hasGeminiKey={Boolean(settings.geminiApiKey.trim())}
+          canInstallApp={!pwaInstall.isInstalled}
+          hasNativeInstallPrompt={pwaInstall.hasNativePrompt}
+          onInstallApp={() => void handleInstallApp()}
           onSelectDay={handleSelectDay}
           onOpenCoding={handleOpenCoding}
           onOpenDesign={handleOpenDesign}
@@ -456,6 +472,15 @@ export function App(): React.ReactElement {
         progress={progress}
         onImportProgress={handleImportProgress}
         onResetProgress={handleResetProgress}
+        canInstallApp={!pwaInstall.isInstalled}
+        onInstallApp={() => void handleInstallApp()}
+      />
+
+      <InstallAppModal
+        open={installModalOpen}
+        platform={pwaInstall.platform}
+        isInAppBrowser={pwaInstall.isInAppBrowser}
+        onClose={() => setInstallModalOpen(false)}
       />
 
       {toastMessage && (

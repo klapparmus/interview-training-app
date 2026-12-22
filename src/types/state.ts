@@ -1,6 +1,6 @@
 import type { DesignStageKey } from './curriculum';
 
-export type SessionPhase = 'question' | 'sprint' | 'solution';
+export type SessionPhase = 'question' | 'sprint' | 'solution' | 'followups';
 
 export interface WallClockTimer {
   startedAtMs: number | null;
@@ -50,6 +50,7 @@ export interface CodingProgress {
 export interface DrillCodingProgress {
   code: string;
   lastRun?: PythonRunReport;
+  checked?: boolean;
   revealed: boolean;
   completed: boolean;
 }

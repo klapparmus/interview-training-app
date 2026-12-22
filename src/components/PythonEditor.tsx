@@ -82,24 +82,24 @@ const warmSlateTheme = EditorView.theme(
       color: '#F3F1EC',
       fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
       fontSize: '16px',
-      lineHeight: '1.6',
+      lineHeight: '1.55',
       width: '100%',
       maxWidth: '100%',
     },
     '.cm-scroller': {
       fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
       fontSize: '16px',
-      lineHeight: '1.6',
+      lineHeight: '1.55',
       overflow: 'auto',
       WebkitOverflowScrolling: 'touch',
     },
     '.cm-content': {
       caretColor: '#E07A53',
-      padding: '14px 12px 18px 8px',
-      minHeight: '220px',
+      padding: '12px 10px 16px 6px',
+      minHeight: '120px',
     },
     '.cm-line': {
-      padding: '0 6px',
+      padding: '0 4px',
     },
     '.cm-gutters': {
       backgroundColor: '#19191F',
@@ -308,6 +308,8 @@ export interface PythonEditorProps {
   highlightLine?: number | null;
   minHeight?: number | string;
   maxHeight?: number | string;
+  fillHeight?: boolean;
+  lineWrap?: boolean;
   placeholder?: string;
   showQuickKeys?: boolean;
   ariaLabel?: string;
@@ -319,8 +321,10 @@ export const PythonEditor: React.FC<PythonEditorProps> = ({
   onChange,
   readOnly = false,
   highlightLine = null,
-  minHeight = 260,
+  minHeight = 220,
   maxHeight,
+  fillHeight = false,
+  lineWrap = true,
   placeholder = '# Write your Python 3 solution here...',
   showQuickKeys,
   ariaLabel = 'Python 3 code scratchpad',
@@ -376,6 +380,7 @@ export const PythonEditor: React.FC<PythonEditorProps> = ({
         drawSelection(),
         history(),
         bracketMatching(),
+        ...(lineWrap ? [EditorView.lineWrapping] : []),
         indentUnit.of(INDENT_SPACES),
         python(),
         warmSlateTheme,
@@ -502,32 +507,37 @@ export const PythonEditor: React.FC<PythonEditorProps> = ({
   );
 
   const shouldShowQuickKeys = showQuickKeys ?? !readOnly;
+  const combinedClass = [fillHeight ? 'python-editor-fill' : '', className ?? '']
+    .filter(Boolean)
+    .join(' ');
 
   return (
     <div
       data-testid="python-editor"
-      className={className}
+      className={combinedClass || undefined}
       style={{
         width: '100%',
         maxWidth: '100%',
         minWidth: 0,
         boxSizing: 'border-box',
-        borderRadius: 14,
+        borderRadius: fillHeight ? 12 : 14,
         overflow: 'hidden',
         border: '1px solid #2F2F3A',
         backgroundColor: '#1E1E24',
-        boxShadow: '0 8px 24px rgba(26, 25, 23, 0.12)',
+        boxShadow: fillHeight ? 'none' : '0 8px 24px rgba(26, 25, 23, 0.12)',
         display: 'flex',
         flexDirection: 'column',
+        ...(fillHeight ? { flex: '1 1 0%', minHeight: 0, height: '100%' } : {}),
       }}
     >
       <div
         ref={hostRef}
         style={{
           width: '100%',
-          minHeight,
-          maxHeight,
-          overflowY: maxHeight ? 'auto' : 'visible',
+          minWidth: 0,
+          ...(fillHeight
+            ? { flex: '1 1 0%', minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }
+            : { minHeight, maxHeight, overflowY: maxHeight ? 'auto' : 'visible' }),
           backgroundColor: '#1E1E24',
         }}
       />

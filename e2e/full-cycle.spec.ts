@@ -1,5 +1,14 @@
 import fs from 'node:fs';
-import { expect, test, type Page } from '@playwright/test';
+import path from 'node:path';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+
+const WEEK1_DATA = JSON.parse(
+  fs.readFileSync(
+    path.resolve(process.cwd(), 'src/data/week1.json'),
+    'utf8',
+  ),
+) as Array<{ coding: { perfectSolution: { pythonCode: string } } }>;
+const DAY1_PERFECT_PYTHON = WEEK1_DATA[0].coding.perfectSolution.pythonCode;
 
 async function expectNoHorizontalOverflow(page: Page): Promise<void> {
   const { scrollWidth, innerWidth } = await page.evaluate(() => ({
@@ -10,6 +19,50 @@ async function expectNoHorizontalOverflow(page: Page): Promise<void> {
     scrollWidth,
     `Expected no horizontal overflow (scrollWidth=${scrollWidth}, innerWidth=${innerWidth})`,
   ).toBeLessThanOrEqual(innerWidth + 1);
+}
+
+async function expectFitsViewportStrictly(
+  page: Page,
+  locators: Array<{ label: string; locator: Locator }>,
+): Promise<void> {
+  const { scrollWidth, innerWidth, scrollHeight, innerHeight } =
+    await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+      scrollHeight: document.documentElement.scrollHeight,
+      innerHeight: window.innerHeight,
+    }));
+
+  expect(
+    scrollWidth,
+    `Horizontal overflow (scrollWidth=${scrollWidth}, innerWidth=${innerWidth})`,
+  ).toBeLessThanOrEqual(innerWidth + 1);
+  expect(
+    scrollHeight,
+    `Vertical overflow on locked coding screen (scrollHeight=${scrollHeight}, innerHeight=${innerHeight})`,
+  ).toBeLessThanOrEqual(innerHeight + 2);
+
+  for (const { label, locator } of locators) {
+    await expect(locator, `${label} should be visible`).toBeVisible();
+    const box = await locator.boundingBox();
+    expect(box, `${label} should have a bounding box`).not.toBeNull();
+    expect(box!.y, `${label} top should be >= 0`).toBeGreaterThanOrEqual(-1);
+    expect(
+      box!.y + box!.height,
+      `${label} bottom (${box!.y + box!.height}) should fit inside viewport height (${innerHeight})`,
+    ).toBeLessThanOrEqual(innerHeight + 2);
+    expect(
+      box!.x + box!.width,
+      `${label} right (${box!.x + box!.width}) should fit inside viewport width (${innerWidth})`,
+    ).toBeLessThanOrEqual(innerWidth + 2);
+  }
+}
+
+async function replaceCodeMirrorText(page: Page, nextText: string): Promise<void> {
+  const cmContent = page.getByTestId('python-editor').locator('.cm-content');
+  await cmContent.click();
+  await page.keyboard.press('ControlOrMeta+A');
+  await page.keyboard.insertText(nextText);
 }
 
 function attachRuntimeErrorCollectors(page: Page): {
@@ -33,10 +86,74 @@ function attachRuntimeErrorCollectors(page: Page): {
 }
 
 test.describe('Full-Cycle E2E Interview Walkthrough', () => {
-  test('Test 1 — Full Coding Exercise E2E Cycle (3-Phase UX, Quick-Keys, Pyodide, Visual DS Trace, Drills, Persistence, Settings Export)', async ({
+  test('Test 1 — Android Install App Button (Fallback Guide + Native beforeinstallprompt)', async ({
     page,
   }, testInfo) => {
-    const isMobileProject = testInfo.project.name === 'mobile-375';
+    const isMobileProject = testInfo.project.name.startsWith('mobile');
+    const { pageErrors, consoleErrors } = attachRuntimeErrorCollectors(page);
+
+    await page.goto('/');
+    const installBtn = page.getByTestId('install-pwa-btn');
+    await expect(installBtn).toBeVisible();
+    const box = await installBtn.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.height).toBeGreaterThanOrEqual(44);
+
+    if (isMobileProject) {
+      await expectNoHorizontalOverflow(page);
+    }
+
+    // 1. Before native beforeinstallprompt fires -> opens clean Android/iOS install guide modal
+    await installBtn.click();
+    const installModal = page.getByTestId('install-app-modal');
+    await expect(installModal).toBeVisible();
+    await expect(installModal.getByText(/Install app/i).first()).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(installModal).toBeHidden();
+
+    // 2. When Android Chrome fires beforeinstallprompt -> tapping Install App invokes native prompt
+    await page.evaluate(() => {
+      const evt = new Event('beforeinstallprompt', { cancelable: true }) as Event & {
+        prompt: () => Promise<void>;
+        userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
+      };
+      (window as unknown as { __nativeInstallPromptCalled?: boolean }).__nativeInstallPromptCalled =
+        false;
+      evt.prompt = async () => {
+        (
+          window as unknown as { __nativeInstallPromptCalled?: boolean }
+        ).__nativeInstallPromptCalled = true;
+      };
+      evt.userChoice = Promise.resolve({ outcome: 'accepted', platform: 'web' });
+      window.dispatchEvent(evt);
+    });
+
+    await installBtn.click();
+    const promptCalled = await page.evaluate(
+      () =>
+        (window as unknown as { __nativeInstallPromptCalled?: boolean })
+          .__nativeInstallPromptCalled === true,
+    );
+    expect(promptCalled).toBe(true);
+    await expect(page.getByText('Interview Coach installed!')).toBeVisible();
+
+    // 3. Once appinstalled fires, Install App banner hides automatically
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event('appinstalled'));
+    });
+    await expect(installBtn).toHaveCount(0);
+
+    expect(pageErrors, `Unexpected page errors: ${pageErrors.join('; ')}`).toEqual([]);
+    expect(
+      consoleErrors,
+      `Unexpected console errors: ${consoleErrors.join('; ')}`,
+    ).toEqual([]);
+  });
+
+  test('Test 2 — Full Coding Exercise E2E Cycle (Viewport-Fit Pad, Check -> Plain-English Corrections, Guided Follow-Up Drills, Persistence, Settings Export)', async ({
+    page,
+  }, testInfo) => {
+    const isMobileProject = testInfo.project.name.startsWith('mobile');
     const { pageErrors, consoleErrors } = attachRuntimeErrorCollectors(page);
 
     // 1. Open Dashboard (zero login wall, clean mobile fit, >=44px primary CTA)
@@ -68,67 +185,52 @@ test.describe('Full-Cycle E2E Interview Walkthrough', () => {
       await expectNoHorizontalOverflow(page);
     }
 
-    // 3. Start 30-Min Coding Sprint -> Phase 2 Focus Mode
+    // 3. Start 30-Min Coding Sprint -> Phase 2 Viewport-Fit Coding Pad
     await startSprintBtn.click();
     const timerDisplay = page.getByTestId('timer-display');
     await expect(timerDisplay).toBeVisible();
     await expect(timerDisplay).toHaveText(/^(30:00|29:[45]\d)$/);
 
-    if (isMobileProject) {
-      const codeTab = page
-        .getByRole('navigation', { name: 'Coding sprint sections' })
-        .getByRole('button', { name: /^Code$/i });
-      if (await codeTab.isVisible()) {
-        await codeTab.click();
-      }
-    }
-
     const editor = page.getByTestId('python-editor');
-    await expect(editor).toBeVisible();
-
-    // 4. Tap QuickKeyToolbar keys (: and ()) and verify insertion without horizontal overflow
     const toolbar = page.getByTestId('quick-key-toolbar');
-    await expect(toolbar).toBeVisible();
+    const checkBtn = page.getByTestId('check-code-btn');
+
+    // Verify coding pad, Quick-Key Toolbar, and Check button fit 100% inside the screen!
+    await expectFitsViewportStrictly(page, [
+      { label: 'Check button', locator: checkBtn },
+      { label: 'Python editor', locator: editor },
+      { label: 'Quick-Key Toolbar', locator: toolbar },
+    ]);
+
+    // 4. Tap QuickKeyToolbar keys (: and ()) + long wrapped comment, verify zero overflow
     await toolbar.locator('button[data-quick-key=":"]').click();
     await toolbar.locator('button[data-quick-key="()"]').click();
     await expect(editor.locator('.cm-content')).toContainText(':()');
 
-    if (isMobileProject) {
-      await expectNoHorizontalOverflow(page);
-    }
+    // Type intentional Python syntax slip + long line to verify:
+    // (a) pad still fits screen cleanly, (b) Check explains correction calmly without raw "Python Syntax Error"
+    await replaceCodeMirrorText(
+      page,
+      `# ${'long_identifier_name_'.repeat(6)}\ndef broken_fn(x\n    return x\n`,
+    );
 
-    // Restore clean incomplete starter code before running the real Pyodide test suite
-    await page.getByRole('button', { name: 'Reset Starter' }).click();
-    await page.getByRole('button', { name: 'Confirm Reset' }).click();
+    await expectFitsViewportStrictly(page, [
+      { label: 'Check button (after long line)', locator: checkBtn },
+      { label: 'Python editor (after long line)', locator: editor },
+      { label: 'Quick-Key Toolbar (after long line)', locator: toolbar },
+    ]);
 
-    // 5. Run starter/incomplete Python code via real Pyodide Web Worker (handles initial CDN warmup up to 45s)
-    const runBtn = page.getByTestId('run-python-tests');
-    await expect(runBtn).toBeVisible();
-    await runBtn.click();
+    // 5. Tap Check -> Phase 3 Calm Corrections & Explanations (NEVER raw "Python Syntax Error")
+    await checkBtn.click();
+    const correctionsPanel = page.getByTestId('corrections-panel');
+    await expect(correctionsPanel).toBeVisible({ timeout: 55_000 });
+    await expect(correctionsPanel).toContainText(/Close the open '\('|small Python fix needed/i);
+    await expect(page.getByText('Python Syntax Error')).toHaveCount(0);
 
-    const testFeedback = page
-      .getByText(
-        /\d+ \/ \d+ Tests Passed|Python Runtime Error|Python Syntax Error|5-Second Execution Timeout/,
-      )
-      .first();
-    await expect(testFeedback).toBeVisible({ timeout: 50_000 });
-
-    // Confirm real fail/diff feedback is displayed for incomplete starter code
-    await expect(
-      page.getByText(/Failed|Python Runtime Error|Python Syntax Error|Hint:/i).first(),
-    ).toBeVisible();
-
-    if (isMobileProject) {
-      await expectNoHorizontalOverflow(page);
-    }
-
-    // 6. Submit Early -> Phase 3 Perfect Solution + Step-by-Step Visual DS Trace + 3 Drills
-    await page.getByTestId('submit-coding-early').click();
+    // Visual DS Trace + Python 3 Perfect Solution visible & synced
     await expect(
       page.getByRole('heading', { name: 'Python 3 Perfect Solution' }),
     ).toBeVisible();
-
-    // Step-by-step Data Structure Trace SVG & Prev/Next controls
     const traceSection = page.getByTestId('data-structure-trace');
     await expect(traceSection).toBeVisible();
     await expect(traceSection.locator('svg').first()).toBeVisible();
@@ -140,29 +242,62 @@ test.describe('Full-Cycle E2E Interview Walkthrough', () => {
     await page.getByRole('button', { name: 'Previous step' }).click();
     await expect(stepCounter).toHaveText(/^Step 1 of [2-9]\d*$/);
 
-    // Zero-key fallback Copy Critique Prompt must always be present
+    // Zero-key fallback Copy Correction Prompt must always be present
     await expect(
-      page.getByRole('button', { name: 'Copy Critique Prompt' }),
+      page.getByRole('button', { name: 'Copy Correction Prompt' }),
     ).toBeVisible();
 
-    // 3 Similar Python Drills unlock & Drill 1 opens with scratchpad + Reveal Drill Answer
+    // 6. Verify Perfect Solution code is visible, then Edit & Re-Check with the clean passing solution -> All checks passed!
     await expect(
-      page.getByRole('heading', {
-        name: /Reinforce This Pattern: 3 Similar Python Drills/i,
-      }),
-    ).toBeVisible();
-    await page.getByRole('button', { name: /Drill 1/i }).click();
-    await expect(
-      page.locator('[aria-label^="Python 3 drill scratchpad:"]').first(),
-    ).toBeVisible();
-    await page.getByRole('button', { name: 'Reveal Drill Answer' }).click();
-    await expect(page.getByText('Drill Reference Solution')).toBeVisible();
+      page.getByLabel('Python 3 perfect solution'),
+    ).toContainText('class InMemoryKVStore');
+
+    await page.getByRole('button', { name: 'Edit & Re-Check Code' }).click();
+    await expect(checkBtn).toBeVisible();
+    await replaceCodeMirrorText(page, DAY1_PERFECT_PYTHON);
+    await checkBtn.click();
+
+    await expect(correctionsPanel).toBeVisible({ timeout: 30_000 });
+    await expect(correctionsPanel).toContainText(/All \d+ of \d+ checks passed/i);
 
     if (isMobileProject) {
       await expectNoHorizontalOverflow(page);
     }
 
-    // 7. Return to Dashboard & reload -> verify localStorage persistence
+    // 7. Tap Start Follow-Up Drills -> Phase 4 Guided Follow-Up 1 -> Viewport-Fit Pad -> Check -> Next Follow-Up 2
+    const startFollowUpsBtn = page.getByTestId('start-followups-btn');
+    await expect(startFollowUpsBtn).toBeVisible();
+    await startFollowUpsBtn.click();
+
+    if (isMobileProject) {
+      const writeCodeBtn = page.getByTestId('write-followup-code-btn');
+      await expect(writeCodeBtn).toBeVisible();
+      await writeCodeBtn.click();
+    }
+
+    const drillCheckBtn = page.getByTestId('check-drill-btn');
+    await expectFitsViewportStrictly(page, [
+      { label: 'Follow-Up Check button', locator: drillCheckBtn },
+      { label: 'Follow-Up Python editor', locator: page.getByTestId('python-editor') },
+      { label: 'Follow-Up Quick-Key Toolbar', locator: page.getByTestId('quick-key-toolbar') },
+    ]);
+
+    // Tap Check on Follow-Up 1 -> plain-English corrections + Perfect Follow-Up Solution + Next Follow-Up CTA
+    await drillCheckBtn.click();
+    const drillCorrections = page.getByTestId('drill-corrections-panel');
+    await expect(drillCorrections).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText('Python Syntax Error')).toHaveCount(0);
+    await expect(
+      page.getByRole('heading', { name: 'Perfect Follow-Up Solution (Python 3)' }),
+    ).toBeVisible();
+
+    const nextFollowUpBtn = page.getByTestId('next-followup-btn');
+    await expect(nextFollowUpBtn).toBeVisible();
+    await nextFollowUpBtn.click();
+    await expect(page.getByText(/Follow-Up 2 of 3/i).first()).toBeVisible();
+
+    // 8. Return to Solution -> Dashboard & reload -> verify localStorage persistence
+    await page.getByRole('button', { name: /Solution/i }).first().click();
     await page.getByRole('button', { name: 'Dashboard' }).click();
     await expect(page.getByText('1/60')).toBeVisible();
     await expect(page.getByText('1/150')).toBeVisible();
@@ -179,7 +314,7 @@ test.describe('Full-Cycle E2E Interview Walkthrough', () => {
       page.getByRole('button', { name: 'Review Coding Session' }),
     ).toBeVisible();
 
-    // 8. Open Settings modal -> verify Gemini controls, secret-excluding JSON Export, Escape close
+    // 9. Open Settings modal -> verify Gemini controls, secret-excluding JSON Export, Escape close
     await page.getByTestId('open-settings-btn').click();
     const modal = page.getByTestId('settings-modal');
     await expect(modal).toBeVisible();
@@ -189,7 +324,6 @@ test.describe('Full-Cycle E2E Interview Walkthrough', () => {
     await expect(apiKeyInput).toBeVisible();
     await expect(modelSelect).toBeVisible();
 
-    // Save a dummy key locally to verify Export strictly strips/excludes secrets
     const secretSentinel = 'AIzaSyE2E_DO_NOT_EXPORT_SECRET_KEY_12345';
     await apiKeyInput.fill(secretSentinel);
     await modal.getByRole('button', { name: 'Save Settings' }).click();
@@ -212,7 +346,6 @@ test.describe('Full-Cycle E2E Interview Walkthrough', () => {
     expect(exportedJson.app).toBe('interview-coach');
     expect(exportedJson.schemaVersion).toBe(1);
 
-    // Clean up saved dummy key and close modal with Escape
     await modal.getByRole('button', { name: 'Clear Key' }).click();
     await page.keyboard.press('Escape');
     await expect(modal).toBeHidden();
@@ -224,13 +357,12 @@ test.describe('Full-Cycle E2E Interview Walkthrough', () => {
     ).toEqual([]);
   });
 
-  test('Test 2 — Full Conversational System Design Exercise E2E Cycle (3-Phase UX, 4-Stage Chat, Rubric, Architecture SVG, 2 Drills)', async ({
+  test('Test 3 — Full Conversational System Design Exercise E2E Cycle (3-Phase UX, 4-Stage Chat, Rubric, Architecture SVG, 2 Drills)', async ({
     page,
   }, testInfo) => {
-    const isMobileProject = testInfo.project.name === 'mobile-375';
+    const isMobileProject = testInfo.project.name.startsWith('mobile');
     const { pageErrors, consoleErrors } = attachRuntimeErrorCollectors(page);
 
-    // 1. Open Dashboard & launch Day 1 System Design
     await page.goto('/');
     await expect(
       page.getByRole('heading', { name: 'The Interview Training App' }),
@@ -241,7 +373,6 @@ test.describe('Full-Cycle E2E Interview Walkthrough', () => {
 
     await page.getByTestId('open-design-cta').click();
 
-    // Phase 1: Question First (zero spoilers)
     const startDesignBtn = page.getByTestId('start-design-sprint');
     await expect(startDesignBtn).toBeVisible();
     await expect(page.getByTestId('design-rubric')).toHaveCount(0);
@@ -250,7 +381,6 @@ test.describe('Full-Cycle E2E Interview Walkthrough', () => {
       await expectNoHorizontalOverflow(page);
     }
 
-    // 2. Start 30-Min Design Sprint -> Phase 2 Conversational Interview
     await startDesignBtn.click();
     const timerDisplay = page.getByTestId('design-timer-display');
     await expect(timerDisplay).toBeVisible();
@@ -263,7 +393,6 @@ test.describe('Full-Cycle E2E Interview Walkthrough', () => {
       await expectNoHorizontalOverflow(page);
     }
 
-    // 3. Tap a quick-starter chip, type an architectural reply covering QPS/latency/safety pre-filtering, and send
     const composer = page.locator('.design-composer-wrap');
     const firstQuickChip = composer.locator('.scroll-strip button').first();
     await expect(firstQuickChip).toBeVisible();
@@ -281,7 +410,6 @@ test.describe('Full-Cycle E2E Interview Walkthrough', () => {
     await expect(candidateBubbles).toHaveCount(1);
     await expect(interviewerBubbles).toHaveCount(2);
 
-    // 4. Send a second architectural turn to verify multi-stage progression
     await textarea.fill(
       'For high-level APIs and schema, I would define Python @dataclass contracts for EvalRequest and PolicyVerdict, route synchronous low-latency safety checks through gRPC workers, fan out audit logs asynchronously via Kafka into Postgres/ClickHouse, and isolate noisy tenants with per-org quotas and circuit breakers.',
     );
@@ -293,7 +421,6 @@ test.describe('Full-Cycle E2E Interview Walkthrough', () => {
       await expectNoHorizontalOverflow(page);
     }
 
-    // 5. End & See Answer -> Phase 3 Perfect Answer + Rubric + Architecture SVG + 2 Drills
     await page.getByTestId('submit-design-early').click();
 
     const rubric = page.getByTestId('design-rubric');
@@ -307,12 +434,10 @@ test.describe('Full-Cycle E2E Interview Walkthrough', () => {
     expect(await archDiagram.locator('[data-arch-node]').count()).toBeGreaterThan(0);
     expect(await archDiagram.locator('svg path').count()).toBeGreaterThan(0);
 
-    // Python 3 @dataclass / API schema block visible
     await expect(
       page.getByLabel('Reference Python API and data schema'),
     ).toBeVisible();
 
-    // 2 Similar Design Drills unlock & Drill 1 reveals Python schema + trade-offs
     await expect(
       page.getByRole('heading', {
         name: /Reinforce This Pattern: 2 Similar Design Drills/i,
@@ -326,7 +451,6 @@ test.describe('Full-Cycle E2E Interview Walkthrough', () => {
       await expectNoHorizontalOverflow(page);
     }
 
-    // 6. Zero uncaught runtime or console errors
     expect(pageErrors, `Unexpected page errors: ${pageErrors.join('; ')}`).toEqual([]);
     expect(
       consoleErrors,

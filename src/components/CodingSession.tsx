@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
   ArrowLeft,
+  ArrowRight,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -10,21 +10,18 @@ import {
   Code2,
   Copy,
   FileText,
-  FlaskConical,
   Lightbulb,
   Loader2,
   Pause,
   Play,
   RotateCcw,
   Sparkles,
-  XCircle,
 } from 'lucide-react';
 import type { CodingDrill, CodingProblem } from '../types/curriculum';
 import type {
   AppSettings,
   CodingProgress,
   DrillCodingProgress,
-  PythonRunReport,
 } from '../types/state';
 import {
   getPythonRunner,
@@ -36,13 +33,20 @@ import {
   redactApiKey,
 } from '../engine/geminiClient';
 import {
+  buildCorrectionReport,
+  type CorrectionItem,
+  type CorrectionReport,
+} from '../engine/correctionExplainer';
+import {
   pauseTimer,
   resumeTimer,
   startTimer,
 } from '../storage/progressStore';
 import { useWallClockTimer } from '../hooks/useWallClockTimer';
+import { useVisualViewportHeight } from '../hooks/useVisualViewportHeight';
 import { PythonEditor } from './PythonEditor';
 import { DataStructureTraceView } from './DataStructureTraceView';
+import { RichInlineText } from './RichInlineText';
 
 export interface CodingSessionProps {
   problem: CodingProblem;
@@ -57,7 +61,7 @@ export interface CodingSessionProps {
   onBack: () => void;
 }
 
-type MobileTab = 'prompt' | 'code' | 'tests';
+type MobileTab = 'prompt' | 'code';
 
 async function copyText(text: string): Promise<boolean> {
   try {
@@ -83,72 +87,68 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
-const RunReportPanel: React.FC<{
-  report: PythonRunReport | undefined;
-  isRunning: boolean;
-  onSwitchToCode?: () => void;
-}> = ({ report, isRunning, onSwitchToCode }) => {
-  if (isRunning) {
-    return (
-      <div className="card" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-        <Loader2
-          size={18}
-          color="var(--accent)"
-          aria-hidden="true"
-          style={{ animation: 'spin 1s linear infinite' }}
-        />
-        <div>
-          <div style={{ fontWeight: 700, fontSize: 14.5 }}>
-            Running Python 3.12 test suite…
-          </div>
-          <div style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
-            Protected by a 5-second infinite-loop watchdog.
-          </div>
-        </div>
-      </div>
-    );
-  }
+const CATEGORY_META: Record<
+  CorrectionItem['category'],
+  { label: string; badgeClass: string }
+> = {
+  structure: { label: 'Python Structure', badgeClass: 'badge-terracotta' },
+  logic: { label: 'Logic Fix', badgeClass: 'badge-terracotta' },
+  edge_case: { label: 'Edge Case', badgeClass: 'badge-neutral' },
+  performance: { label: 'Complexity', badgeClass: 'badge-neutral' },
+  polish: { label: 'Staff+ Polish', badgeClass: 'badge-sage' },
+};
 
-  if (!report) {
-    return (
-      <div className="card-subtle" style={{ padding: 20 }}>
-        <div style={{ fontWeight: 700, fontSize: 14.5, marginBottom: 4 }}>
-          No test runs yet
-        </div>
-        <p style={{ margin: 0, fontSize: 13.5, color: 'var(--ink-secondary)' }}>
-          Tap <strong>Run Python Tests</strong> to execute your solution locally inside
-          CPython 3.12 WebAssembly and inspect visible + hidden test diagnostics.
-        </p>
-      </div>
-    );
-  }
+const CorrectionsPanel: React.FC<{
+  report: CorrectionReport;
+  testId?: string;
+  onEditCode?: () => void;
+  editLabel?: string;
+  extraActions?: React.ReactNode;
+  children?: React.ReactNode;
+}> = ({
+  report,
+  testId = 'corrections-panel',
+  onEditCode,
+  editLabel = 'Edit & Re-Check Code',
+  extraActions,
+  children,
+}) => {
+  const isSolid = report.verdict === 'solid';
+  const isIncomplete = report.verdict === 'incomplete';
 
-  const allPassed =
-    report.status === 'ok' &&
-    report.totalCount > 0 &&
-    report.passedCount === report.totalCount;
+  const borderColor = isSolid
+    ? 'var(--sage-border)'
+    : isIncomplete
+      ? 'var(--border-strong)'
+      : 'var(--accent-border)';
+
+  const headerBg = isSolid
+    ? 'var(--sage-soft)'
+    : isIncomplete
+      ? 'var(--surface-tint)'
+      : 'var(--accent-soft)';
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      {/* Summary Header */}
+    <section
+      data-testid={testId}
+      className="card"
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 16,
+        borderColor,
+      }}
+    >
+      {/* Calm Verdict Header */}
       <div
-        className="card"
         style={{
-          padding: '16px 18px',
-          borderColor:
-            report.status === 'timeout' ||
-            report.status === 'syntax_error' ||
-            report.status === 'runtime_error'
-              ? 'var(--coral-border)'
-              : allPassed
-                ? 'var(--sage-border)'
-                : 'var(--border)',
-          backgroundColor:
-            report.status === 'timeout'
-              ? 'var(--coral-soft)'
-              : allPassed
-                ? 'var(--sage-soft)'
-                : 'var(--surface)',
+          padding: '14px 16px',
+          borderRadius: 12,
+          backgroundColor: headerBg,
+          border: `1px solid ${borderColor}`,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 6,
         }}
       >
         <div
@@ -160,164 +160,237 @@ const RunReportPanel: React.FC<{
             gap: 8,
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            {allPassed ? (
-              <CheckCircle2 size={18} color="var(--sage)" aria-hidden="true" />
-            ) : report.status === 'timeout' ? (
-              <AlertTriangle size={18} color="var(--coral)" aria-hidden="true" />
+          <span
+            className={`badge ${
+              isSolid
+                ? 'badge-sage'
+                : isIncomplete
+                  ? 'badge-neutral'
+                  : 'badge-terracotta'
+            }`}
+          >
+            {isSolid ? (
+              <CheckCircle2 size={13} aria-hidden="true" />
             ) : (
-              <XCircle size={18} color="var(--coral)" aria-hidden="true" />
+              <Lightbulb size={13} aria-hidden="true" />
             )}
-            <strong style={{ fontSize: 15 }}>
-              {report.status === 'timeout'
-                ? '5-Second Execution Timeout'
-                : report.status === 'syntax_error'
-                  ? 'Python Syntax Error'
-                  : report.status === 'runtime_error'
-                    ? 'Python Runtime Error'
-                    : `${report.passedCount} / ${report.totalCount} Tests Passed`}
-            </strong>
-          </div>
-          <span className="badge badge-neutral font-mono">{report.durationMs} ms</span>
+            <span>
+              {isSolid
+                ? 'All Checks Passed'
+                : isIncomplete
+                  ? 'Step-by-Step Guide'
+                  : 'Corrections & Explanations'}
+            </span>
+          </span>
+
+          {report.totalCount > 0 && (
+            <span className="badge badge-neutral font-mono">
+              {report.passedCount}/{report.totalCount} checks
+            </span>
+          )}
         </div>
 
-        {report.errorMessage && (
-          <pre
-            className="example-pre"
-            style={{
-              marginTop: 12,
-              backgroundColor: '#FFFFFF',
-              borderColor: 'var(--coral-border)',
-              color: 'var(--coral)',
-              fontSize: 13,
-            }}
-          >
-            {report.errorMessage}
-          </pre>
-        )}
-
-        {onSwitchToCode && (
-          <div style={{ marginTop: 12 }}>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={onSwitchToCode}
-              style={{ fontSize: 13 }}
-            >
-              <Code2 size={15} aria-hidden="true" />
-              <span>Edit Python Code</span>
-            </button>
-          </div>
-        )}
+        <h2
+          className="font-display"
+          style={{ fontSize: 18, lineHeight: 1.35, marginTop: 2 }}
+        >
+          {report.headline}
+        </h2>
+        <p
+          style={{
+            margin: 0,
+            fontSize: 14,
+            lineHeight: 1.6,
+            color: 'var(--ink-secondary)',
+          }}
+        >
+          {report.summary}
+        </p>
       </div>
 
-      {/* Individual Test Results */}
-      {report.results.length > 0 && (
+      {/* Plain-English Numbered Corrections */}
+      {report.corrections.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          {report.results.map((res, idx) => (
-            <div
-              key={`${res.name}-${idx}`}
-              className="card"
-              style={{
-                padding: '14px 16px',
-                borderColor: res.passed ? 'var(--sage-border)' : 'var(--coral-border)',
-              }}
-            >
+          {report.corrections.map((item, idx) => {
+            const meta = CATEGORY_META[item.category];
+            return (
               <div
+                key={item.id}
+                className="card-subtle"
                 style={{
+                  padding: '14px 16px',
                   display: 'flex',
-                  flexWrap: 'wrap',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
+                  flexDirection: 'column',
                   gap: 8,
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  {res.passed ? (
-                    <CheckCircle2 size={16} color="var(--sage)" aria-hidden="true" />
-                  ) : (
-                    <XCircle size={16} color="var(--coral)" aria-hidden="true" />
-                  )}
-                  <span style={{ fontWeight: 700, fontSize: 14 }}>{res.name}</span>
+                <div
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ fontWeight: 700, fontSize: 14.5, color: 'var(--ink)' }}>
+                    {idx + 1}. {item.title}
+                  </div>
+                  <span className={`badge ${meta.badgeClass}`}>{meta.label}</span>
                 </div>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  {res.hidden && <span className="badge badge-neutral">Hidden</span>}
-                  <span
-                    className={`badge ${res.passed ? 'badge-sage' : 'badge-coral'}`}
-                  >
-                    {res.passed ? 'Passed' : 'Failed'}
-                  </span>
-                </div>
-              </div>
 
-              {res.description && (
                 <p
                   style={{
-                    margin: '6px 0 0',
-                    fontSize: 13,
+                    margin: 0,
+                    fontSize: 14,
+                    lineHeight: 1.6,
                     color: 'var(--ink-secondary)',
                   }}
                 >
-                  {res.description}
+                  <RichInlineText text={item.explanation} />
                 </p>
-              )}
 
-              {!res.passed && res.error && (
-                <pre
-                  className="example-pre"
-                  style={{
-                    marginTop: 8,
-                    padding: '10px 12px',
-                    fontSize: 12.5,
-                    color: 'var(--coral)',
-                    backgroundColor: 'var(--coral-soft)',
-                    borderColor: 'var(--coral-border)',
-                  }}
-                >
-                  {res.error}
-                </pre>
-              )}
+                {(item.yourSnippet || item.suggestedFix) && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 6,
+                      marginTop: 2,
+                    }}
+                  >
+                    {item.yourSnippet && (
+                      <div
+                        style={{
+                          padding: '8px 12px',
+                          borderRadius: 10,
+                          backgroundColor: '#FFFFFF',
+                          border: '1px solid var(--border-strong)',
+                          fontFamily: 'var(--font-mono)',
+                          fontSize: 12.5,
+                          color: 'var(--ink-secondary)',
+                          whiteSpace: 'pre-wrap',
+                          wordBreak: 'break-word',
+                        }}
+                      >
+                        <span
+                          style={{
+                            fontSize: 11,
+                            fontWeight: 700,
+                            textTransform: 'uppercase',
+                            color: 'var(--ink-muted)',
+                            display: 'block',
+                            marginBottom: 2,
+                          }}
+                        >
+                          What you wrote
+                        </span>
+                        {item.yourSnippet}
+                      </div>
+                    )}
+                    {item.suggestedFix && (
+                      <div
+                        style={{
+                          padding: '8px 12px',
+                          borderRadius: 10,
+                          backgroundColor: 'var(--sage-soft)',
+                          border: '1px solid var(--sage-border)',
+                          fontFamily: 'var(--font-mono)',
+                          fontSize: 12.5,
+                          color: 'var(--ink)',
+                          whiteSpace: 'pre-wrap',
+                          wordBreak: 'break-word',
+                        }}
+                      >
+                        <span
+                          style={{
+                            fontSize: 11,
+                            fontWeight: 700,
+                            textTransform: 'uppercase',
+                            color: 'var(--sage)',
+                            display: 'block',
+                            marginBottom: 2,
+                          }}
+                        >
+                          Suggested correction
+                        </span>
+                        {item.suggestedFix}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
 
-              {!res.passed && res.hint && (
-                <div
-                  style={{
-                    marginTop: 8,
-                    padding: '9px 12px',
-                    borderRadius: 10,
-                    backgroundColor: 'var(--amber-soft)',
-                    fontSize: 13,
-                    color: 'var(--ink)',
-                  }}
-                >
-                  <strong>Hint:</strong> {res.hint}
-                </div>
-              )}
+      {/* What Worked Well */}
+      {report.strengths.length > 0 && (
+        <div
+          style={{
+            padding: '12px 14px',
+            borderRadius: 12,
+            backgroundColor: 'var(--sage-soft)',
+            border: '1px solid var(--sage-border)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 4,
+          }}
+        >
+          <div
+            style={{
+              fontSize: 11.5,
+              fontWeight: 700,
+              textTransform: 'uppercase',
+              letterSpacing: '0.07em',
+              color: 'var(--sage)',
+            }}
+          >
+            What Worked Well
+          </div>
+          {report.strengths.map((strength, idx) => (
+            <div
+              key={idx}
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: 7,
+                fontSize: 13.5,
+                color: 'var(--ink)',
+              }}
+            >
+              <Check
+                size={15}
+                color="var(--sage)"
+                aria-hidden="true"
+                style={{ marginTop: 3, flexShrink: 0 }}
+              />
+              <span>{strength}</span>
             </div>
           ))}
         </div>
       )}
 
-      {/* Captured Stdout */}
-      {report.stdout.trim() && (
-        <div className="card" style={{ padding: '14px 16px' }}>
-          <div
-            style={{
-              fontSize: 12,
-              fontWeight: 700,
-              textTransform: 'uppercase',
-              letterSpacing: '0.07em',
-              color: 'var(--ink-muted)',
-              marginBottom: 8,
-            }}
-          >
-            Captured stdout
-          </div>
-          <pre className="code-pre" style={{ fontSize: 12.5 }}>
-            {report.stdout}
-          </pre>
+      {/* Action Row */}
+      {(onEditCode || extraActions) && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+          {onEditCode && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={onEditCode}
+            >
+              <Code2 size={15} aria-hidden="true" />
+              <span>{editLabel}</span>
+            </button>
+          )}
+          {extraActions}
         </div>
       )}
-    </div>
+
+      {children}
+    </section>
   );
 };
 
@@ -336,7 +409,7 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
   const [engineStatus, setEngineStatus] = useState<PythonEngineStatus>(() =>
     getPythonRunner().getStatus(),
   );
-  const [isRunningTests, setIsRunningTests] = useState(false);
+  const [isCheckingCode, setIsCheckingCode] = useState(false);
   const [confirmResetStarter, setConfirmResetStarter] = useState(false);
 
   // Solution phase states
@@ -348,11 +421,40 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
   const [isAskingGemini, setIsAskingGemini] = useState(false);
   const [geminiError, setGeminiError] = useState<string | null>(null);
 
-  // Drill workspace states
-  const [activeDrillId, setActiveDrillId] = useState<string | null>(
-    problem.similarDrills[0]?.id ?? null,
+  // Guided Follow-Up Drills phase states
+  const [activeDrillIndex, setActiveDrillIndex] = useState(0);
+  const [drillMobileTab, setDrillMobileTab] = useState<MobileTab>('prompt');
+  const [editingDrillId, setEditingDrillId] = useState<string | null>(null);
+  const [checkingDrillId, setCheckingDrillId] = useState<string | null>(null);
+  const [confirmResetDrill, setConfirmResetDrill] = useState(false);
+  const [copiedDrillSolutionId, setCopiedDrillSolutionId] = useState<string | null>(
+    null,
   );
-  const [runningDrillId, setRunningDrillId] = useState<string | null>(null);
+
+  // Guard so timer expiry checks once cleanly
+  const isCheckingRef = useRef(false);
+
+  const getDrillState = useCallback(
+    (drill: CodingDrill): DrillCodingProgress =>
+      drillProgressMap[drill.id] ?? {
+        code: drill.starterCode,
+        revealed: false,
+        completed: false,
+        checked: false,
+      },
+    [drillProgressMap],
+  );
+
+  const activeDrill: CodingDrill | null =
+    problem.similarDrills[activeDrillIndex] ?? problem.similarDrills[0] ?? null;
+
+  const isFollowUpWriteMode =
+    progress.phase === 'followups' &&
+    activeDrill !== null &&
+    (!getDrillState(activeDrill).checked || editingDrillId === activeDrill.id);
+
+  // Lock viewport height dynamically to fit Android/iOS screens & soft keyboards
+  useVisualViewportHeight(progress.phase === 'sprint' || isFollowUpWriteMode);
 
   // Subscribe to Python runner engine status
   useEffect(() => {
@@ -360,9 +462,9 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
     return runner.subscribeStatus(setEngineStatus);
   }, []);
 
-  // Warm up Pyodide non-blockingly once entering sprint or solution (for drills)
+  // Warm up Pyodide non-blockingly once entering sprint, solution, or followups
   useEffect(() => {
-    if (progress.phase === 'sprint' || progress.phase === 'solution') {
+    if (progress.phase !== 'question') {
       void getPythonRunner().warmup();
     }
   }, [progress.phase]);
@@ -376,24 +478,53 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
     setActiveTraceLine(
       problem.perfectSolution.traceSteps[0]?.highlightLine ?? null,
     );
-    setActiveDrillId(problem.similarDrills[0]?.id ?? null);
+    setActiveDrillIndex(0);
+    setDrillMobileTab('prompt');
+    setEditingDrillId(null);
+    setConfirmResetDrill(false);
     setGeminiError(null);
-  }, [problem.id, problem.perfectSolution.traceSteps, problem.similarDrills]);
+  }, [problem.id, problem.perfectSolution.traceSteps]);
 
-  const handleFinishSprint = useCallback(() => {
+  const handleCheckSprint = useCallback(async (): Promise<void> => {
+    if (isCheckingRef.current) return;
+    isCheckingRef.current = true;
+    setIsCheckingCode(true);
     const now = Date.now();
-    onUpdateProgress((prev) => ({
-      ...prev,
-      phase: 'solution',
-      timer: pauseTimer(prev.timer, now),
-      completedAtMs: prev.completedAtMs ?? now,
-    }));
-  }, [onUpdateProgress]);
+    try {
+      let report = undefined;
+      try {
+        report = await getPythonRunner().runTests(
+          progress.code,
+          problem.tests,
+          5000,
+        );
+      } catch {
+        // Offline or worker unavailable — fall back gracefully to comparison mode
+        report = undefined;
+      }
+
+      onUpdateProgress((prev) => ({
+        ...prev,
+        lastRun: report,
+        phase: 'solution',
+        timer: pauseTimer(prev.timer, now),
+        completedAtMs: prev.completedAtMs ?? now,
+      }));
+      window.scrollTo?.({ top: 0 });
+    } finally {
+      isCheckingRef.current = false;
+      setIsCheckingCode(false);
+    }
+  }, [onUpdateProgress, problem.tests, progress.code]);
+
+  const handleTimerExpire = useCallback(() => {
+    void handleCheckSprint();
+  }, [handleCheckSprint]);
 
   const timerSnapshot = useWallClockTimer(
     progress.timer,
     progress.phase === 'sprint',
-    handleFinishSprint,
+    handleTimerExpire,
   );
 
   const handleStartSprint = (): void => {
@@ -404,6 +535,7 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
       code: prev.code || problem.starterCode,
       timer: startTimer(prev.timer, now),
     }));
+    setMobileTab('code');
     void getPythonRunner().warmup();
   };
 
@@ -416,25 +548,6 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
           ? resumeTimer(prev.timer, now)
           : pauseTimer(prev.timer, now),
     }));
-  };
-
-  const handleRunTests = async (): Promise<void> => {
-    if (isRunningTests) return;
-    setIsRunningTests(true);
-    try {
-      const report = await getPythonRunner().runTests(
-        progress.code,
-        problem.tests,
-        5000,
-      );
-      onUpdateProgress((prev) => ({
-        ...prev,
-        lastRun: report,
-      }));
-      setMobileTab('tests');
-    } finally {
-      setIsRunningTests(false);
-    }
   };
 
   const handleAskGeminiCritique = async (): Promise<void> => {
@@ -484,44 +597,80 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
     }
   };
 
-  const getDrillState = useCallback(
-    (drill: CodingDrill): DrillCodingProgress =>
-      drillProgressMap[drill.id] ?? {
-        code: drill.starterCode,
-        revealed: false,
-        completed: false,
-      },
-    [drillProgressMap],
-  );
+  const handleStartFollowUps = (): void => {
+    const firstPendingIdx = problem.similarDrills.findIndex(
+      (d) => !getDrillState(d).checked,
+    );
+    setActiveDrillIndex(firstPendingIdx >= 0 ? firstPendingIdx : 0);
+    setEditingDrillId(null);
+    setDrillMobileTab('prompt');
+    setConfirmResetDrill(false);
+    onUpdateProgress((prev) => ({
+      ...prev,
+      phase: 'followups',
+    }));
+    window.scrollTo?.({ top: 0 });
+  };
 
-  const handleRunDrillTests = async (drill: CodingDrill): Promise<void> => {
-    if (runningDrillId) return;
-    setRunningDrillId(drill.id);
+  const handleCheckDrill = async (drill: CodingDrill): Promise<void> => {
+    if (checkingDrillId) return;
+    setCheckingDrillId(drill.id);
     const currentDrill = getDrillState(drill);
     try {
-      const report = await getPythonRunner().runTests(
-        currentDrill.code,
-        drill.tests,
-        5000,
-      );
-      const passedAll =
-        report.status === 'ok' &&
-        report.totalCount > 0 &&
-        report.passedCount === report.totalCount;
+      let report = undefined;
+      try {
+        report = await getPythonRunner().runTests(
+          currentDrill.code,
+          drill.tests,
+          5000,
+        );
+      } catch {
+        report = undefined;
+      }
+
       onUpdateDrillProgress(drill.id, (prev) => ({
         ...prev,
         lastRun: report,
-        completed: prev.completed || passedAll,
+        checked: true,
+        revealed: true,
+        completed: true,
       }));
+      setEditingDrillId(null);
+      window.scrollTo?.({ top: 0 });
     } finally {
-      setRunningDrillId(null);
+      setCheckingDrillId(null);
     }
   };
 
-  const activeDrill = useMemo(
-    () => problem.similarDrills.find((d) => d.id === activeDrillId) ?? null,
-    [problem.similarDrills, activeDrillId],
+  const mainCorrectionReport = useMemo(
+    () =>
+      buildCorrectionReport({
+        problemTitle: problem.title,
+        starterCode: problem.starterCode,
+        perfectCode: problem.perfectSolution.pythonCode,
+        pitfalls: problem.perfectSolution.pitfalls,
+        insight: problem.perfectSolution.insight,
+        userCode: progress.code,
+        runReport: progress.lastRun,
+      }),
+    [problem, progress.code, progress.lastRun],
   );
+
+  const completedDrillsCount = useMemo(
+    () =>
+      problem.similarDrills.filter((d) => {
+        const st = getDrillState(d);
+        return Boolean(st.checked || st.completed);
+      }).length,
+    [problem.similarDrills, getDrillState],
+  );
+
+  const engineHintLabel =
+    engineStatus.phase === 'ready'
+      ? 'Python 3 ready'
+      : engineStatus.phase === 'error'
+        ? 'Offline compare'
+        : 'Warming Python…';
 
   // =========================================================================
   // PHASE 1: QUESTION FIRST (Zero Spoilers)
@@ -540,7 +689,10 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
         </header>
 
         <main className="app-shell-narrow">
-          <article className="card" style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+          <article
+            className="card"
+            style={{ display: 'flex', flexDirection: 'column', gap: 20 }}
+          >
             <div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
                 <span className="badge badge-terracotta">{problem.difficulty}</span>
@@ -564,7 +716,7 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
                 whiteSpace: 'pre-wrap',
               }}
             >
-              {problem.prompt}
+              <RichInlineText text={problem.prompt} />
             </div>
 
             {problem.constraints.length > 0 && (
@@ -593,7 +745,9 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
                   }}
                 >
                   {problem.constraints.map((c, idx) => (
-                    <li key={idx}>{c}</li>
+                    <li key={idx}>
+                      <RichInlineText text={c} />
+                    </li>
                   ))}
                 </ul>
               </div>
@@ -642,7 +796,8 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
                   color: 'var(--ink-muted)',
                 }}
               >
-                Zero spoilers until you submit or the 30-minute timer completes.
+                Write freely without syntax nagging, then tap <strong>Check</strong>{' '}
+                for plain-English corrections, the Perfect Solution, and follow-up drills.
               </p>
             </div>
           </article>
@@ -652,81 +807,78 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
   }
 
   // =========================================================================
-  // PHASE 2: 30-MIN FOCUS MODE (Sprint)
+  // PHASE 2: 30-MIN FOCUS MODE (Viewport-Fit Mobile Coding Pad + Check CTA)
   // =========================================================================
   if (progress.phase === 'sprint') {
-    const testBadge = progress.lastRun
-      ? `${progress.lastRun.passedCount}/${progress.lastRun.totalCount}`
-      : null;
+    const isLowTime = timerSnapshot.remainingMs <= 5 * 60 * 1000;
 
     return (
-      <div>
+      <div className="coding-viewport-shell">
         <style>{`@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }`}</style>
 
-        {/* Sticky Sprint Top Bar */}
-        <header className="sticky-topbar">
-          <div className="sticky-topbar-inner">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+        {/* Compact Single-Row Sprint Top Bar */}
+        <header
+          style={{
+            flexShrink: 0,
+            backgroundColor: 'rgba(250, 249, 246, 0.96)',
+            borderBottom: '1px solid var(--border)',
+            padding: 'max(6px, env(safe-area-inset-top)) 10px 6px',
+          }}
+        >
+          <div
+            className="sticky-topbar-inner"
+            style={{ gap: 6 }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
               <button
                 type="button"
                 className="btn btn-ghost"
                 onClick={onBack}
                 aria-label="Back to dashboard"
-                style={{ padding: '0 10px' }}
+                style={{ padding: 0, width: 44, minWidth: 44 }}
               >
                 <ArrowLeft size={18} aria-hidden="true" />
               </button>
               <span
                 style={{
                   fontWeight: 700,
-                  fontSize: 14,
+                  fontSize: 13.5,
                   whiteSpace: 'nowrap',
                   overflow: 'hidden',
                   textOverflow: 'ellipsis',
                 }}
               >
-                Day {problem.day} Coding
+                Day {problem.day}
               </span>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
               <div
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: 6,
-                  padding: '0 10px',
+                  gap: 4,
+                  padding: '0 4px 0 8px',
                   minHeight: 44,
                   borderRadius: 10,
-                  backgroundColor:
-                    timerSnapshot.remainingMs <= 5 * 60 * 1000
-                      ? 'var(--coral-soft)'
-                      : 'var(--surface)',
-                  border:
-                    timerSnapshot.remainingMs <= 5 * 60 * 1000
-                      ? '1px solid var(--coral-border)'
-                      : '1px solid var(--border-strong)',
+                  backgroundColor: isLowTime ? 'var(--coral-soft)' : 'var(--surface)',
+                  border: isLowTime
+                    ? '1px solid var(--coral-border)'
+                    : '1px solid var(--border-strong)',
                 }}
               >
                 <Clock
-                  size={15}
-                  color={
-                    timerSnapshot.remainingMs <= 5 * 60 * 1000
-                      ? 'var(--coral)'
-                      : 'var(--ink-secondary)'
-                  }
+                  size={14}
+                  color={isLowTime ? 'var(--coral)' : 'var(--ink-secondary)'}
                   aria-hidden="true"
                 />
                 <span
                   data-testid="timer-display"
                   className="tabular-timer"
                   style={{
-                    fontSize: 14.5,
+                    fontSize: 13.5,
                     fontWeight: 700,
-                    color:
-                      timerSnapshot.remainingMs <= 5 * 60 * 1000
-                        ? 'var(--coral)'
-                        : 'var(--ink)',
+                    color: isLowTime ? 'var(--coral)' : 'var(--ink)',
                   }}
                 >
                   {timerSnapshot.formatted}
@@ -740,11 +892,12 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
                     minWidth: 44,
                     border: 'none',
                     borderRadius: 8,
-                    background: 'var(--bg-subtle)',
+                    background: 'transparent',
                     display: 'inline-flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                     cursor: 'pointer',
+                    color: 'var(--ink-secondary)',
                   }}
                 >
                   {timerSnapshot.isPaused ? (
@@ -758,100 +911,56 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
               <button
                 type="button"
                 className="btn btn-primary"
-                data-testid="submit-coding-early"
-                onClick={handleFinishSprint}
-                style={{ padding: '0 13px', fontSize: 13.5 }}
+                data-testid="check-code-btn"
+                onClick={() => void handleCheckSprint()}
+                disabled={isCheckingCode}
+                style={{ padding: '0 14px', fontSize: 14, minWidth: 78 }}
               >
-                Submit Early
+                {isCheckingCode ? (
+                  <>
+                    <Loader2
+                      size={15}
+                      aria-hidden="true"
+                      style={{ animation: 'spin 1s linear infinite' }}
+                    />
+                    <span>Checking…</span>
+                  </>
+                ) : (
+                  <>
+                    <Check size={16} aria-hidden="true" />
+                    <span>Check</span>
+                  </>
+                )}
               </button>
             </div>
           </div>
         </header>
 
-        <main className="app-shell-wide">
-          {/* Non-blocking Pyodide Warmup Banner */}
-          {engineStatus.phase === 'loading' && (
-            <div
-              role="status"
-              style={{
-                marginBottom: 14,
-                padding: '10px 14px',
-                borderRadius: 12,
-                backgroundColor: 'var(--surface)',
-                border: '1px solid var(--border)',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 10,
-                fontSize: 13,
-                color: 'var(--ink-secondary)',
-              }}
-            >
-              <Loader2
-                size={15}
-                color="var(--accent)"
-                aria-hidden="true"
-                style={{ animation: 'spin 1s linear infinite', flexShrink: 0 }}
-              />
-              <span>
-                Loading Python 3.12 engine in the background… you can read and code
-                right away.
-              </span>
-            </div>
-          )}
-
-          {engineStatus.phase === 'error' && (
-            <div
-              role="alert"
-              style={{
-                marginBottom: 14,
-                padding: '10px 14px',
-                borderRadius: 12,
-                backgroundColor: 'var(--coral-soft)',
-                border: '1px solid var(--coral-border)',
-                display: 'flex',
-                flexWrap: 'wrap',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 10,
-                fontSize: 13,
-                color: 'var(--coral)',
-              }}
-            >
-              <span>{engineStatus.message}</span>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => void getPythonRunner().warmup()}
-                style={{ minHeight: 44, fontSize: 13 }}
-              >
-                Retry Python Runtime
-              </button>
-            </div>
-          )}
-
+        {/* Viewport-Locked Main Area */}
+        <main className="coding-viewport-main">
           <div className="sprint-split">
-            {/* LEFT COLUMN (Prompt + Examples + Collapsible Hints) */}
+            {/* LEFT PANE: Prompt + Examples + Hints (scrolls internally) */}
             <div
-              className={mobileTab !== 'prompt' ? 'mobile-panel-hidden' : undefined}
-              style={{
-                flexDirection: 'column',
-                gap: 16,
-                display: mobileTab === 'prompt' ? 'flex' : undefined,
-              }}
+              className={`sprint-prompt-pane ${
+                mobileTab !== 'prompt' ? 'mobile-panel-hidden' : ''
+              }`}
             >
-              <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <section
+                className="card"
+                style={{ display: 'flex', flexDirection: 'column', gap: 14, padding: 18 }}
+              >
                 <div>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
                     <span className="badge badge-terracotta">{problem.difficulty}</span>
                     <span className="badge badge-neutral">{problem.dsLabel}</span>
                   </div>
-                  <h1 className="font-display" style={{ fontSize: 20, lineHeight: 1.35 }}>
+                  <h1 className="font-display" style={{ fontSize: 19, lineHeight: 1.35 }}>
                     {problem.title}
                   </h1>
                 </div>
 
                 <div style={{ fontSize: 14.5, lineHeight: 1.65, whiteSpace: 'pre-wrap' }}>
-                  {problem.prompt}
+                  <RichInlineText text={problem.prompt} />
                 </div>
 
                 {problem.constraints.length > 0 && (
@@ -880,7 +989,9 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
                       }}
                     >
                       {problem.constraints.map((c, idx) => (
-                        <li key={idx}>{c}</li>
+                        <li key={idx}>
+                          <RichInlineText text={c} />
+                        </li>
                       ))}
                     </ul>
                   </div>
@@ -903,9 +1014,18 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
                     {problem.examples}
                   </pre>
                 </div>
+
+                <button
+                  type="button"
+                  className="btn btn-primary btn-full mobile-only-btn"
+                  onClick={() => setMobileTab('code')}
+                >
+                  <Code2 size={16} aria-hidden="true" />
+                  <span>Back to Coding Pad</span>
+                </button>
               </section>
 
-              {/* Collapsible Hints Drawer (No spoilers!) */}
+              {/* Collapsible Hints Drawer */}
               {problem.hints.length > 0 && (
                 <section className="card" style={{ padding: 0, overflow: 'hidden' }}>
                   <button
@@ -953,7 +1073,7 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
                             color: 'var(--ink)',
                           }}
                         >
-                          <strong>Hint {i + 1}:</strong> {hint}
+                          <strong>Hint {i + 1}:</strong> <RichInlineText text={hint} />
                         </div>
                       ))}
                       {revealedHintCount < problem.hints.length && (
@@ -976,137 +1096,102 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
               )}
             </div>
 
-            {/* RIGHT COLUMN (Editor + Quick Keys + Run CTA + Test Output) */}
+            {/* RIGHT PANE: Full-Height Mobile-Fit Python Scratchpad */}
             <div
-              className={mobileTab === 'prompt' ? 'mobile-panel-hidden' : undefined}
-              style={{
-                flexDirection: 'column',
-                gap: 16,
-                display: mobileTab !== 'prompt' ? 'flex' : undefined,
-                minWidth: 0,
-              }}
+              className={`sprint-code-pane ${
+                mobileTab !== 'code' ? 'mobile-panel-hidden' : ''
+              }`}
             >
-              {/* Code Panel */}
               <div
-                className={mobileTab !== 'code' ? 'mobile-panel-hidden' : undefined}
                 style={{
-                  flexDirection: 'column',
-                  gap: 12,
-                  display: mobileTab === 'code' ? 'flex' : undefined,
-                  minWidth: 0,
+                  flexShrink: 0,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  minHeight: 44,
                 }}
               >
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 8,
-                  }}
-                >
-                  <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink-secondary)' }}>
-                    Python 3 Scratchpad
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                  <span
+                    style={{
+                      fontSize: 13,
+                      fontWeight: 700,
+                      color: 'var(--ink-secondary)',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    Python 3
                   </span>
-                  {!confirmResetStarter ? (
+                  <span
+                    style={{
+                      fontSize: 12,
+                      color: 'var(--ink-muted)',
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                    }}
+                  >
+                    • {engineHintLabel}
+                  </span>
+                </div>
+
+                {!confirmResetStarter ? (
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={() => setConfirmResetStarter(true)}
+                    style={{ minHeight: 44, fontSize: 12.5, padding: '0 10px', flexShrink: 0 }}
+                  >
+                    <RotateCcw size={14} aria-hidden="true" />
+                    <span>Reset</span>
+                  </button>
+                ) : (
+                  <div style={{ display: 'inline-flex', gap: 6, flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      className="btn btn-danger"
+                      onClick={() => {
+                        onUpdateProgress((prev) => ({
+                          ...prev,
+                          code: problem.starterCode,
+                        }));
+                        setConfirmResetStarter(false);
+                      }}
+                      style={{ minHeight: 44, fontSize: 12.5, padding: '0 10px' }}
+                    >
+                      Reset?
+                    </button>
                     <button
                       type="button"
                       className="btn btn-ghost"
-                      onClick={() => setConfirmResetStarter(true)}
-                      style={{ minHeight: 44, fontSize: 13, padding: '0 10px' }}
+                      onClick={() => setConfirmResetStarter(false)}
+                      style={{ minHeight: 44, fontSize: 12.5, padding: '0 8px' }}
                     >
-                      <RotateCcw size={14} aria-hidden="true" />
-                      <span>Reset Starter</span>
+                      Cancel
                     </button>
-                  ) : (
-                    <div style={{ display: 'inline-flex', gap: 6 }}>
-                      <button
-                        type="button"
-                        className="btn btn-danger"
-                        onClick={() => {
-                          onUpdateProgress((prev) => ({
-                            ...prev,
-                            code: problem.starterCode,
-                          }));
-                          setConfirmResetStarter(false);
-                        }}
-                        style={{ minHeight: 44, fontSize: 13, padding: '0 10px' }}
-                      >
-                        Confirm Reset
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-ghost"
-                        onClick={() => setConfirmResetStarter(false)}
-                        style={{ minHeight: 44, fontSize: 13, padding: '0 10px' }}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                <PythonEditor
-                  value={progress.code}
-                  onChange={(nextCode) =>
-                    onUpdateProgress((prev) => ({ ...prev, code: nextCode }))
-                  }
-                  minHeight={280}
-                />
-
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-lg"
-                    data-testid="run-python-tests"
-                    onClick={() => void handleRunTests()}
-                    disabled={isRunningTests}
-                    style={{ flex: '1 1 200px' }}
-                  >
-                    {isRunningTests ? (
-                      <>
-                        <Loader2
-                          size={17}
-                          aria-hidden="true"
-                          style={{ animation: 'spin 1s linear infinite' }}
-                        />
-                        <span>Running Python…</span>
-                      </>
-                    ) : (
-                      <>
-                        <Play size={17} aria-hidden="true" />
-                        <span>Run Python Tests</span>
-                      </>
-                    )}
-                  </button>
-                </div>
+                  </div>
+                )}
               </div>
 
-              {/* Tests Output Panel */}
-              <div
-                className={mobileTab !== 'tests' ? 'mobile-panel-hidden' : undefined}
-                style={{
-                  flexDirection: 'column',
-                  gap: 12,
-                  display: mobileTab === 'tests' ? 'flex' : undefined,
-                  minWidth: 0,
-                }}
-              >
-                <RunReportPanel
-                  report={progress.lastRun}
-                  isRunning={isRunningTests}
-                  onSwitchToCode={
-                    mobileTab === 'tests' ? () => setMobileTab('code') : undefined
-                  }
-                />
-              </div>
+              <PythonEditor
+                value={progress.code}
+                onChange={(nextCode) =>
+                  onUpdateProgress((prev) => ({ ...prev, code: nextCode }))
+                }
+                fillHeight
+                lineWrap
+                ariaLabel={`Python 3 coding pad: ${problem.title}`}
+              />
             </div>
           </div>
         </main>
 
-        {/* Mobile Bottom 3-Tab Bar (<960px) */}
-        <nav className="mobile-tabbar" aria-label="Coding sprint sections">
+        {/* In-Flow 2-Tab Mobile Switcher (Zero Overlap, Fits Screen 100%) */}
+        <nav className="mobile-tabbar-inline" aria-label="Coding sprint sections">
           <button
             type="button"
+            data-testid="sprint-tab-prompt"
             className={`mobile-tab-btn ${mobileTab === 'prompt' ? 'is-active' : ''}`}
             onClick={() => setMobileTab('prompt')}
           >
@@ -1115,19 +1200,12 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
           </button>
           <button
             type="button"
+            data-testid="sprint-tab-code"
             className={`mobile-tab-btn ${mobileTab === 'code' ? 'is-active' : ''}`}
             onClick={() => setMobileTab('code')}
           >
             <Code2 size={16} aria-hidden="true" />
             <span>Code</span>
-          </button>
-          <button
-            type="button"
-            className={`mobile-tab-btn ${mobileTab === 'tests' ? 'is-active' : ''}`}
-            onClick={() => setMobileTab('tests')}
-          >
-            <FlaskConical size={16} aria-hidden="true" />
-            <span>Tests{testBadge ? ` (${testBadge})` : ''}</span>
           </button>
         </nav>
       </div>
@@ -1135,44 +1213,669 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
   }
 
   // =========================================================================
-  // PHASE 3: PERFECT SOLUTION + VISUAL DS TRACE + 3 SIMILAR DRILLS
+  // PHASE 4: GUIDED FOLLOW-UP DRILLS (1 -> 2 -> 3 with Viewport-Fit Pad & Check)
   // =========================================================================
-  const lastRunSummary = progress.lastRun
-    ? `${progress.lastRun.passedCount}/${progress.lastRun.totalCount} Tests Passed`
-    : 'Session Completed';
+  if (progress.phase === 'followups' && activeDrill) {
+    const drillState = getDrillState(activeDrill);
+    const totalDrills = problem.similarDrills.length;
+    const isCheckingThisDrill = checkingDrillId === activeDrill.id;
+    const isWritingDrill = !drillState.checked || editingDrillId === activeDrill.id;
+
+    const drillCorrectionReport = buildCorrectionReport({
+      problemTitle: activeDrill.title,
+      starterCode: activeDrill.starterCode,
+      perfectCode: activeDrill.perfectSolution.pythonCode,
+      pitfalls: activeDrill.perfectSolution.pitfalls,
+      insight: activeDrill.perfectSolution.insight,
+      userCode: drillState.code,
+      runReport: drillState.lastRun,
+    });
+
+    const handleSelectDrill = (idx: number) => {
+      setActiveDrillIndex(idx);
+      setEditingDrillId(null);
+      setConfirmResetDrill(false);
+      setDrillMobileTab('prompt');
+      window.scrollTo?.({ top: 0 });
+    };
+
+    const handleCopyDrillPython = async () => {
+      const ok = await copyText(activeDrill.perfectSolution.pythonCode);
+      if (ok) {
+        setCopiedDrillSolutionId(activeDrill.id);
+        window.setTimeout(() => setCopiedDrillSolutionId(null), 2000);
+      }
+    };
+
+    const stepperStrip = (
+      <div
+        role="tablist"
+        aria-label="Follow-up drill steps"
+        style={{
+          flexShrink: 0,
+          width: '100%',
+          maxWidth: isWritingDrill ? 1220 : 860,
+          margin: '0 auto',
+          padding: isWritingDrill ? '6px 10px 2px' : '0',
+          display: 'grid',
+          gridTemplateColumns: `repeat(${totalDrills}, minmax(0, 1fr))`,
+          gap: 8,
+        }}
+      >
+        {problem.similarDrills.map((drill, idx) => {
+          const st = getDrillState(drill);
+          const selected = idx === activeDrillIndex;
+          return (
+            <button
+              key={drill.id}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              aria-label={`Follow-up ${idx + 1} of ${totalDrills}: ${drill.title}`}
+              onClick={() => handleSelectDrill(idx)}
+              style={{
+                minHeight: 44,
+                padding: '6px 8px',
+                borderRadius: 10,
+                border: selected
+                  ? '1.5px solid var(--accent)'
+                  : '1px solid var(--border)',
+                backgroundColor: selected
+                  ? 'var(--accent-soft)'
+                  : st.checked
+                    ? 'var(--sage-soft)'
+                    : 'var(--surface)',
+                color: selected
+                  ? 'var(--accent)'
+                  : st.checked
+                    ? 'var(--sage)'
+                    : 'var(--ink-secondary)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+                fontSize: 13,
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              <span>Follow-Up {idx + 1}</span>
+              {st.checked && <CheckCircle2 size={14} aria-hidden="true" />}
+            </button>
+          );
+        })}
+      </div>
+    );
+
+    if (isWritingDrill) {
+      return (
+        <div className="coding-viewport-shell">
+          <style>{`@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }`}</style>
+
+          {/* Compact Top Bar */}
+          <header
+            style={{
+              flexShrink: 0,
+              backgroundColor: 'rgba(250, 249, 246, 0.96)',
+              borderBottom: '1px solid var(--border)',
+              padding: 'max(6px, env(safe-area-inset-top)) 10px 6px',
+            }}
+          >
+            <div className="sticky-topbar-inner" style={{ gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() =>
+                    onUpdateProgress((prev) => ({ ...prev, phase: 'solution' }))
+                  }
+                  aria-label="Back to solution review"
+                  style={{ padding: '0 8px' }}
+                >
+                  <ArrowLeft size={17} aria-hidden="true" />
+                  <span>Solution</span>
+                </button>
+                <span
+                  style={{
+                    fontSize: 13,
+                    fontWeight: 700,
+                    color: 'var(--ink-muted)',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {activeDrillIndex + 1}/{totalDrills}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                className="btn btn-primary"
+                data-testid="check-drill-btn"
+                onClick={() => void handleCheckDrill(activeDrill)}
+                disabled={isCheckingThisDrill}
+                style={{ padding: '0 16px', fontSize: 14, minWidth: 86, flexShrink: 0 }}
+              >
+                {isCheckingThisDrill ? (
+                  <>
+                    <Loader2
+                      size={15}
+                      aria-hidden="true"
+                      style={{ animation: 'spin 1s linear infinite' }}
+                    />
+                    <span>Checking…</span>
+                  </>
+                ) : (
+                  <>
+                    <Check size={16} aria-hidden="true" />
+                    <span>Check</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </header>
+
+          {stepperStrip}
+
+          <main className="coding-viewport-main">
+            <div className="sprint-split">
+              {/* Follow-Up Prompt Pane */}
+              <div
+                className={`sprint-prompt-pane ${
+                  drillMobileTab !== 'prompt' ? 'mobile-panel-hidden' : ''
+                }`}
+              >
+                <section
+                  className="card"
+                  style={{ display: 'flex', flexDirection: 'column', gap: 14, padding: 18 }}
+                >
+                  <div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+                      <span className="badge badge-terracotta">
+                        Follow-Up {activeDrillIndex + 1} of {totalDrills}
+                      </span>
+                      <span className="badge badge-neutral">{activeDrill.difficulty}</span>
+                      <span className="badge badge-neutral">Twist: {activeDrill.twist}</span>
+                    </div>
+                    <h1 className="font-display" style={{ fontSize: 19, lineHeight: 1.35 }}>
+                      {activeDrill.title}
+                    </h1>
+                  </div>
+
+                  <div style={{ fontSize: 14.5, lineHeight: 1.65, whiteSpace: 'pre-wrap' }}>
+                    <RichInlineText text={activeDrill.prompt} />
+                  </div>
+
+                  <div>
+                    <h2
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 700,
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.07em',
+                        color: 'var(--ink-muted)',
+                        marginBottom: 6,
+                      }}
+                    >
+                      Examples
+                    </h2>
+                    <pre className="example-pre" style={{ fontSize: 13 }}>
+                      {activeDrill.examples}
+                    </pre>
+                  </div>
+
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-lg btn-full mobile-only-btn"
+                    data-testid="write-followup-code-btn"
+                    onClick={() => setDrillMobileTab('code')}
+                  >
+                    <Code2 size={16} aria-hidden="true" />
+                    <span>Write Python Code</span>
+                    <ArrowRight size={16} aria-hidden="true" />
+                  </button>
+                </section>
+              </div>
+
+              {/* Follow-Up Viewport-Fit Coding Pad */}
+              <div
+                className={`sprint-code-pane ${
+                  drillMobileTab !== 'code' ? 'mobile-panel-hidden' : ''
+                }`}
+              >
+                <div
+                  style={{
+                    flexShrink: 0,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    minHeight: 44,
+                  }}
+                >
+                  <span
+                    style={{
+                      fontSize: 13,
+                      fontWeight: 700,
+                      color: 'var(--ink-secondary)',
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                    }}
+                  >
+                    Python 3 • {activeDrill.title}
+                  </span>
+
+                  {!confirmResetDrill ? (
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      onClick={() => setConfirmResetDrill(true)}
+                      style={{ minHeight: 44, fontSize: 12.5, padding: '0 10px', flexShrink: 0 }}
+                    >
+                      <RotateCcw size={14} aria-hidden="true" />
+                      <span>Reset</span>
+                    </button>
+                  ) : (
+                    <div style={{ display: 'inline-flex', gap: 6, flexShrink: 0 }}>
+                      <button
+                        type="button"
+                        className="btn btn-danger"
+                        onClick={() => {
+                          onUpdateDrillProgress(activeDrill.id, (prev) => ({
+                            ...prev,
+                            code: activeDrill.starterCode,
+                          }));
+                          setConfirmResetDrill(false);
+                        }}
+                        style={{ minHeight: 44, fontSize: 12.5, padding: '0 10px' }}
+                      >
+                        Reset?
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        onClick={() => setConfirmResetDrill(false)}
+                        style={{ minHeight: 44, fontSize: 12.5, padding: '0 8px' }}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <PythonEditor
+                  value={drillState.code}
+                  onChange={(nextCode) =>
+                    onUpdateDrillProgress(activeDrill.id, (prev) => ({
+                      ...prev,
+                      code: nextCode,
+                    }))
+                  }
+                  fillHeight
+                  lineWrap
+                  ariaLabel={`Follow-up Python 3 coding pad: ${activeDrill.title}`}
+                />
+              </div>
+            </div>
+          </main>
+
+          <nav className="mobile-tabbar-inline" aria-label="Follow-up drill sections">
+            <button
+              type="button"
+              data-testid="followup-tab-prompt"
+              className={`mobile-tab-btn ${drillMobileTab === 'prompt' ? 'is-active' : ''}`}
+              onClick={() => setDrillMobileTab('prompt')}
+            >
+              <FileText size={16} aria-hidden="true" />
+              <span>Prompt</span>
+            </button>
+            <button
+              type="button"
+              data-testid="followup-tab-code"
+              className={`mobile-tab-btn ${drillMobileTab === 'code' ? 'is-active' : ''}`}
+              onClick={() => setDrillMobileTab('code')}
+            >
+              <Code2 size={16} aria-hidden="true" />
+              <span>Code</span>
+            </button>
+          </nav>
+        </div>
+      );
+    }
+
+    // Checked / Review Mode for Follow-Up Drill
+    const hasNextDrill = activeDrillIndex + 1 < totalDrills;
+
+    return (
+      <div>
+        <header className="sticky-topbar">
+          <div className="sticky-topbar-inner" style={{ maxWidth: 860, gap: 8 }}>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() =>
+                onUpdateProgress((prev) => ({ ...prev, phase: 'solution' }))
+              }
+              style={{ padding: '0 10px' }}
+            >
+              <ArrowLeft size={17} aria-hidden="true" />
+              <span>Solution</span>
+            </button>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+              <span className="badge badge-terracotta">
+                Follow-Up {activeDrillIndex + 1}/{totalDrills}
+              </span>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  setEditingDrillId(activeDrill.id);
+                  setDrillMobileTab('code');
+                }}
+                style={{ fontSize: 13, padding: '0 12px' }}
+              >
+                Edit Code
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <main className="app-shell" style={{ maxWidth: 860 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+            {stepperStrip}
+
+            <div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 6 }}>
+                <span className="badge badge-neutral">Twist: {activeDrill.twist}</span>
+                <span className="badge badge-neutral">{activeDrill.difficulty}</span>
+              </div>
+              <h1 className="font-display" style={{ fontSize: 'clamp(20px, 4.5vw, 25px)' }}>
+                {activeDrill.title}
+              </h1>
+            </div>
+
+            {/* Plain-English Corrections for this Follow-Up */}
+            <CorrectionsPanel
+              report={drillCorrectionReport}
+              testId="drill-corrections-panel"
+              onEditCode={() => {
+                setEditingDrillId(activeDrill.id);
+                setDrillMobileTab('code');
+              }}
+              editLabel="Edit & Re-Check Follow-Up"
+            />
+
+            {/* Guided Next Follow-Up / Finish CTA */}
+            <section
+              className="card"
+              style={{
+                borderColor: 'var(--accent-border)',
+                backgroundColor: 'var(--accent-soft)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 12,
+              }}
+            >
+              <div>
+                <div
+                  style={{
+                    fontSize: 12,
+                    fontWeight: 700,
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.07em',
+                    color: 'var(--accent)',
+                  }}
+                >
+                  {hasNextDrill ? 'Keep Building Muscle Memory' : 'Day Complete'}
+                </div>
+                <div style={{ fontSize: 15, fontWeight: 700, marginTop: 2 }}>
+                  {hasNextDrill
+                    ? `Up next: Follow-Up ${activeDrillIndex + 2} — ${problem.similarDrills[activeDrillIndex + 1].title}`
+                    : `You stepped through all ${totalDrills} follow-up drills for Day ${problem.day}!`}
+                </div>
+              </div>
+
+              {hasNextDrill ? (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-lg btn-full"
+                  data-testid="next-followup-btn"
+                  onClick={() => handleSelectDrill(activeDrillIndex + 1)}
+                >
+                  <span>
+                    Next Follow-Up ({activeDrillIndex + 2} of {totalDrills})
+                  </span>
+                  <ArrowRight size={17} aria-hidden="true" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-lg btn-full"
+                  data-testid="finish-coding-day-btn"
+                  onClick={onBack}
+                >
+                  <CheckCircle2 size={18} aria-hidden="true" />
+                  <span>Finish Day {problem.day} Coding</span>
+                </button>
+              )}
+            </section>
+
+            {/* Concise Drill Reference Solution */}
+            <section
+              className="card"
+              style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                }}
+              >
+                <div>
+                  <h2 className="font-display" style={{ fontSize: 18 }}>
+                    Perfect Follow-Up Solution (Python 3)
+                  </h2>
+                  <div
+                    className="font-mono"
+                    style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 2 }}
+                  >
+                    {activeDrill.perfectSolution.complexity}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => void handleCopyDrillPython()}
+                >
+                  {copiedDrillSolutionId === activeDrill.id ? (
+                    <>
+                      <Check size={16} color="var(--sage)" aria-hidden="true" />
+                      <span>Copied!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy size={16} aria-hidden="true" />
+                      <span>Copy Python</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              <p style={{ margin: 0, fontSize: 14.5, lineHeight: 1.65 }}>
+                <strong>Key Insight:</strong>{' '}
+                <RichInlineText text={activeDrill.perfectSolution.insight} />
+              </p>
+
+              <PythonEditor
+                value={activeDrill.perfectSolution.pythonCode}
+                readOnly
+                lineWrap
+                showQuickKeys={false}
+                minHeight={160}
+                ariaLabel={`Follow-up perfect solution: ${activeDrill.title}`}
+              />
+
+              {activeDrill.perfectSolution.pitfalls.length > 0 && (
+                <div>
+                  <div
+                    style={{
+                      fontSize: 12,
+                      fontWeight: 700,
+                      textTransform: 'uppercase',
+                      letterSpacing: '0.07em',
+                      color: 'var(--coral)',
+                      marginBottom: 6,
+                    }}
+                  >
+                    Watch-Out Pitfalls
+                  </div>
+                  <ul
+                    style={{
+                      margin: 0,
+                      paddingLeft: 18,
+                      fontSize: 14,
+                      color: 'var(--ink-secondary)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 5,
+                    }}
+                  >
+                    {activeDrill.perfectSolution.pitfalls.map((p, idx) => (
+                      <li key={idx}>
+                        <RichInlineText text={p} />
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </section>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // PHASE 3: CORRECTIONS & EXPLANATIONS + PERFECT SOLUTION + START FOLLOW-UPS
+  // =========================================================================
+  const statusPillText =
+    mainCorrectionReport.verdict === 'solid'
+      ? `${mainCorrectionReport.passedCount}/${mainCorrectionReport.totalCount} Passed`
+      : 'Checked';
+
+  const followUpCtaCard = (isPrimaryInstance: boolean) => (
+    <section
+      className="card"
+      style={{
+        borderColor: 'var(--accent-border)',
+        backgroundColor: 'var(--accent-soft)',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 12,
+      }}
+    >
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 8,
+        }}
+      >
+        <span
+          style={{
+            fontSize: 11.5,
+            fontWeight: 700,
+            textTransform: 'uppercase',
+            letterSpacing: '0.07em',
+            color: 'var(--accent)',
+          }}
+        >
+          Lock In The Pattern
+        </span>
+        <span className="badge badge-neutral font-mono">
+          {completedDrillsCount}/{problem.similarDrills.length} Follow-Ups Done
+        </span>
+      </div>
+
+      <div>
+        <h2 className="font-display" style={{ fontSize: 18, lineHeight: 1.35 }}>
+          Practice {problem.similarDrills.length} Similar Python Follow-Ups
+        </h2>
+        <p style={{ margin: '4px 0 0', fontSize: 14, color: 'var(--ink-secondary)' }}>
+          Work through {problem.similarDrills.length} related interview twists one by one
+          with the same mobile coding pad and instant Check corrections so the pattern settles.
+        </p>
+      </div>
+
+      <button
+        type="button"
+        className="btn btn-primary btn-lg btn-full"
+        data-testid={isPrimaryInstance ? 'start-followups-btn' : 'start-followups-btn-bottom'}
+        onClick={handleStartFollowUps}
+      >
+        <span>
+          {completedDrillsCount > 0 && completedDrillsCount < problem.similarDrills.length
+            ? `Continue Follow-Up Drills (${completedDrillsCount}/${problem.similarDrills.length})`
+            : `Start Follow-Up Drills (${problem.similarDrills.length} Similar Problems)`}
+        </span>
+        <ArrowRight size={17} aria-hidden="true" />
+      </button>
+    </section>
+  );
 
   return (
     <div>
       <style>{`@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }`}</style>
 
       <header className="sticky-topbar">
-        <div className="sticky-topbar-inner" style={{ maxWidth: 960 }}>
-          <button type="button" className="btn btn-ghost" onClick={onBack}>
+        <div className="sticky-topbar-inner" style={{ maxWidth: 960, gap: 8 }}>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={onBack}
+            style={{ padding: '0 10px' }}
+          >
             <ArrowLeft size={17} aria-hidden="true" />
             <span>Dashboard</span>
           </button>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span className="badge badge-sage">{lastRunSummary}</span>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+            <span
+              className={`badge ${
+                mainCorrectionReport.verdict === 'solid'
+                  ? 'badge-sage'
+                  : 'badge-terracotta'
+              }`}
+            >
+              {statusPillText}
+            </span>
             <button
               type="button"
               className="btn btn-secondary"
-              onClick={() =>
-                onUpdateProgress((prev) => ({ ...prev, phase: 'sprint' }))
-              }
+              onClick={() => {
+                setMobileTab('code');
+                onUpdateProgress((prev) => ({ ...prev, phase: 'sprint' }));
+              }}
               style={{ fontSize: 13, padding: '0 12px' }}
             >
-              Back to Scratchpad
+              Edit Code
             </button>
           </div>
         </div>
       </header>
 
       <main className="app-shell" style={{ maxWidth: 960 }}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
           <div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
               <span className="badge badge-terracotta">
-                Day {problem.day} • Perfect Solution
+                Day {problem.day} • Review & Corrections
               </span>
               <span className="badge badge-neutral">{problem.bookAnchor}</span>
             </div>
@@ -1181,7 +1884,110 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
             </h1>
           </div>
 
-          {/* 1. Step-by-Step Visual Data Structure Trace (synced to Python line!) */}
+          {/* 1. Calm Plain-English Corrections & Explanations */}
+          <CorrectionsPanel
+            report={mainCorrectionReport}
+            testId="corrections-panel"
+            onEditCode={() => {
+              setMobileTab('code');
+              onUpdateProgress((prev) => ({ ...prev, phase: 'sprint' }));
+            }}
+            editLabel="Edit & Re-Check Code"
+            extraActions={
+              <>
+                {settings.geminiApiKey.trim() && (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => void handleAskGeminiCritique()}
+                    disabled={isAskingGemini}
+                  >
+                    {isAskingGemini ? (
+                      <>
+                        <Loader2
+                          size={15}
+                          aria-hidden="true"
+                          style={{ animation: 'spin 1s linear infinite' }}
+                        />
+                        <span>Explaining…</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles size={15} aria-hidden="true" />
+                        <span>Explain More with Gemini</span>
+                      </>
+                    )}
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => void handleCopyCritiquePrompt()}
+                >
+                  {copiedCritiquePrompt ? (
+                    <>
+                      <Check size={15} color="var(--sage)" aria-hidden="true" />
+                      <span>Prompt Copied!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy size={15} aria-hidden="true" />
+                      <span>Copy Correction Prompt</span>
+                    </>
+                  )}
+                </button>
+              </>
+            }
+          >
+            {!settings.geminiApiKey.trim() && (
+              <p style={{ margin: 0, fontSize: 13, color: 'var(--ink-muted)' }}>
+                Tip: Copy the correction prompt into Google Gemini (or add a Gemini API key
+                in Settings for instant line-by-line explanations right here).
+              </p>
+            )}
+
+            {geminiError && (
+              <div
+                role="alert"
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 10,
+                  backgroundColor: 'var(--coral-soft)',
+                  color: 'var(--coral)',
+                  fontSize: 13,
+                }}
+              >
+                {geminiError}
+              </div>
+            )}
+
+            {progress.aiCritique && (
+              <div
+                className="card-subtle"
+                style={{ whiteSpace: 'pre-wrap', fontSize: 14, lineHeight: 1.65 }}
+              >
+                <div
+                  style={{
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.07em',
+                    color: 'var(--accent)',
+                    marginBottom: 6,
+                  }}
+                >
+                  Google Gemini Explanation
+                </div>
+                {progress.aiCritique}
+              </div>
+            )}
+          </CorrectionsPanel>
+
+          {/* 2. Prominent Start Follow-Up Drills CTA */}
+          {followUpCtaCard(true)}
+
+          {/* 3. Step-by-Step Visual Data Structure Trace (synced to Python line!) */}
           <DataStructureTraceView
             primitive={problem.dsPrimitive}
             title={problem.perfectSolution.traceTitle}
@@ -1192,8 +1998,11 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
             }}
           />
 
-          {/* 2. Read-only Perfect Python Solution with Active Trace Line Highlight */}
-          <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {/* 4. Read-only Perfect Python Solution with Active Trace Line Highlight */}
+          <section
+            className="card"
+            style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+          >
             <div
               style={{
                 display: 'flex',
@@ -1233,6 +2042,7 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
             <PythonEditor
               value={problem.perfectSolution.pythonCode}
               readOnly
+              lineWrap
               showQuickKeys={false}
               highlightLine={activeTraceLine}
               minHeight={200}
@@ -1240,36 +2050,73 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
             />
           </section>
 
-          {/* 3. Concise CTCI Summary Card */}
-          <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {/* 5. Concise CTCI Summary Card */}
+          <section
+            className="card"
+            style={{ display: 'flex', flexDirection: 'column', gap: 16 }}
+          >
             <h2 className="font-display" style={{ fontSize: 18 }}>
               CTCI Pattern Breakdown
             </h2>
 
             <div>
-              <div style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--accent)', marginBottom: 4 }}>
+              <div
+                style={{
+                  fontSize: 12,
+                  fontWeight: 700,
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.07em',
+                  color: 'var(--accent)',
+                  marginBottom: 4,
+                }}
+              >
                 Core Insight
               </div>
               <p style={{ margin: 0, fontSize: 15, lineHeight: 1.65 }}>
-                {problem.perfectSolution.insight}
+                <RichInlineText text={problem.perfectSolution.insight} />
               </p>
             </div>
 
             <div>
-              <div style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--ink-muted)', marginBottom: 4 }}>
+              <div
+                style={{
+                  fontSize: 12,
+                  fontWeight: 700,
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.07em',
+                  color: 'var(--ink-muted)',
+                  marginBottom: 4,
+                }}
+              >
                 Brute-Force → Optimal
               </div>
-              <p style={{ margin: 0, fontSize: 14.5, lineHeight: 1.65, color: 'var(--ink-secondary)' }}>
-                {problem.perfectSolution.bruteForceVsOptimal}
+              <p
+                style={{
+                  margin: 0,
+                  fontSize: 14.5,
+                  lineHeight: 1.65,
+                  color: 'var(--ink-secondary)',
+                }}
+              >
+                <RichInlineText text={problem.perfectSolution.bruteForceVsOptimal} />
               </p>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+                gap: 12,
+              }}
+            >
               <div className="card-subtle" style={{ padding: '12px 14px' }}>
                 <div style={{ fontSize: 12, color: 'var(--ink-muted)', fontWeight: 600 }}>
                   Time Complexity
                 </div>
-                <div className="font-mono" style={{ fontSize: 14, fontWeight: 700, marginTop: 4 }}>
+                <div
+                  className="font-mono"
+                  style={{ fontSize: 14, fontWeight: 700, marginTop: 4 }}
+                >
                   {problem.perfectSolution.timeComplexity}
                 </div>
               </div>
@@ -1277,7 +2124,10 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
                 <div style={{ fontSize: 12, color: 'var(--ink-muted)', fontWeight: 600 }}>
                   Space Complexity
                 </div>
-                <div className="font-mono" style={{ fontSize: 14, fontWeight: 700, marginTop: 4 }}>
+                <div
+                  className="font-mono"
+                  style={{ fontSize: 14, fontWeight: 700, marginTop: 4 }}
+                >
                   {problem.perfectSolution.spaceComplexity}
                 </div>
               </div>
@@ -1285,7 +2135,16 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
 
             {problem.perfectSolution.pitfalls.length > 0 && (
               <div>
-                <div style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--coral)', marginBottom: 6 }}>
+                <div
+                  style={{
+                    fontSize: 12,
+                    fontWeight: 700,
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.07em',
+                    color: 'var(--coral)',
+                    marginBottom: 6,
+                  }}
+                >
                   Watch-Out Pitfalls
                 </div>
                 <ul
@@ -1300,292 +2159,17 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
                   }}
                 >
                   {problem.perfectSolution.pitfalls.map((p, idx) => (
-                    <li key={idx}>{p}</li>
+                    <li key={idx}>
+                      <RichInlineText text={p} />
+                    </li>
                   ))}
                 </ul>
               </div>
             )}
           </section>
 
-          {/* 4. AI Code Feedback Box */}
-          <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Sparkles size={17} color="var(--accent)" aria-hidden="true" />
-              <h2 className="font-display" style={{ fontSize: 17.5 }}>
-                Staff+ Code Critique
-              </h2>
-            </div>
-            <p style={{ margin: 0, fontSize: 14, color: 'var(--ink-secondary)' }}>
-              {settings.geminiApiKey.trim()
-                ? 'Request an instant Gemini Staff+ critique on your Python code and test report, or copy the prompt for Claude/ChatGPT.'
-                : 'Copy a ready-to-paste Staff+ critique prompt (with your code and test report) into any AI assistant, or add a Gemini key in Settings.'}
-            </p>
-
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-              {settings.geminiApiKey.trim() && (
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => void handleAskGeminiCritique()}
-                  disabled={isAskingGemini}
-                >
-                  {isAskingGemini ? (
-                    <>
-                      <Loader2
-                        size={16}
-                        aria-hidden="true"
-                        style={{ animation: 'spin 1s linear infinite' }}
-                      />
-                      <span>Asking Gemini…</span>
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles size={16} aria-hidden="true" />
-                      <span>Ask Gemini Code Critique</span>
-                    </>
-                  )}
-                </button>
-              )}
-
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => void handleCopyCritiquePrompt()}
-              >
-                {copiedCritiquePrompt ? (
-                  <>
-                    <Check size={16} color="var(--sage)" aria-hidden="true" />
-                    <span>Prompt Copied!</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy size={16} aria-hidden="true" />
-                    <span>Copy Critique Prompt</span>
-                  </>
-                )}
-              </button>
-            </div>
-
-            {geminiError && (
-              <div
-                role="alert"
-                style={{
-                  padding: '10px 12px',
-                  borderRadius: 10,
-                  backgroundColor: 'var(--coral-soft)',
-                  color: 'var(--coral)',
-                  fontSize: 13,
-                }}
-              >
-                {geminiError}
-              </div>
-            )}
-
-            {progress.aiCritique && (
-              <div
-                className="card-subtle"
-                style={{ whiteSpace: 'pre-wrap', fontSize: 14, lineHeight: 1.65 }}
-              >
-                {progress.aiCritique}
-              </div>
-            )}
-          </section>
-
-          {/* 5. Reinforce This Pattern: 3 Similar Python Drills */}
-          <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            <div>
-              <span
-                style={{
-                  fontSize: 11.5,
-                  fontWeight: 700,
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.07em',
-                  color: 'var(--accent)',
-                }}
-              >
-                Deliberate Practice
-              </span>
-              <h2 className="font-display" style={{ fontSize: 19, marginTop: 2 }}>
-                Reinforce This Pattern: {problem.similarDrills.length} Similar Python Drills
-              </h2>
-            </div>
-
-            {/* Drill Selector Cards */}
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-                gap: 10,
-              }}
-            >
-              {problem.similarDrills.map((drill, idx) => {
-                const state = getDrillState(drill);
-                const selected = drill.id === activeDrill?.id;
-
-                return (
-                  <button
-                    key={drill.id}
-                    type="button"
-                    onClick={() => setActiveDrillId(drill.id)}
-                    style={{
-                      minHeight: 74,
-                      padding: '12px 14px',
-                      borderRadius: 12,
-                      textAlign: 'left',
-                      cursor: 'pointer',
-                      border: selected
-                        ? '1.5px solid var(--accent)'
-                        : '1px solid var(--border)',
-                      backgroundColor: selected
-                        ? 'var(--accent-soft)'
-                        : 'var(--surface-tint)',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 4,
-                    }}
-                  >
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 6,
-                      }}
-                    >
-                      <span className="font-mono" style={{ fontSize: 11.5, fontWeight: 700, color: selected ? 'var(--accent)' : 'var(--ink-muted)' }}>
-                        Drill {idx + 1} • {drill.difficulty}
-                      </span>
-                      {state.completed && (
-                        <CheckCircle2 size={15} color="var(--sage)" aria-label="Mastered" />
-                      )}
-                    </div>
-                    <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--ink)' }}>
-                      {drill.title}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Active Drill Untimed Scratchpad */}
-            {activeDrill && (() => {
-              const drillState = getDrillState(activeDrill);
-              const isDrillRunning = runningDrillId === activeDrill.id;
-
-              return (
-                <div
-                  className="card-subtle"
-                  style={{ display: 'flex', flexDirection: 'column', gap: 14, padding: 18 }}
-                >
-                  <div>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
-                      <span className="badge badge-terracotta">{activeDrill.difficulty}</span>
-                      <span className="badge badge-neutral">Twist: {activeDrill.twist}</span>
-                      {drillState.completed && (
-                        <span className="badge badge-sage">Mastered</span>
-                      )}
-                    </div>
-                    <h3 className="font-display" style={{ fontSize: 17 }}>
-                      {activeDrill.title}
-                    </h3>
-                    <p style={{ margin: '8px 0 0', fontSize: 14.5, whiteSpace: 'pre-wrap' }}>
-                      {activeDrill.prompt}
-                    </p>
-                  </div>
-
-                  <pre className="example-pre" style={{ fontSize: 13 }}>
-                    {activeDrill.examples}
-                  </pre>
-
-                  <PythonEditor
-                    value={drillState.code}
-                    onChange={(nextCode) =>
-                      onUpdateDrillProgress(activeDrill.id, (prev) => ({
-                        ...prev,
-                        code: nextCode,
-                      }))
-                    }
-                    minHeight={220}
-                    ariaLabel={`Python 3 drill scratchpad: ${activeDrill.title}`}
-                  />
-
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      onClick={() => void handleRunDrillTests(activeDrill)}
-                      disabled={isDrillRunning}
-                    >
-                      {isDrillRunning ? (
-                        <>
-                          <Loader2
-                            size={16}
-                            aria-hidden="true"
-                            style={{ animation: 'spin 1s linear infinite' }}
-                          />
-                          <span>Running Drill…</span>
-                        </>
-                      ) : (
-                        <>
-                          <Play size={16} aria-hidden="true" />
-                          <span>Run Drill Tests</span>
-                        </>
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      onClick={() =>
-                        onUpdateDrillProgress(activeDrill.id, (prev) => ({
-                          ...prev,
-                          revealed: !prev.revealed,
-                          completed: prev.completed || !prev.revealed,
-                        }))
-                      }
-                    >
-                      {drillState.revealed ? 'Hide Drill Answer' : 'Reveal Drill Answer'}
-                    </button>
-                  </div>
-
-                  {drillState.lastRun && (
-                    <RunReportPanel report={drillState.lastRun} isRunning={isDrillRunning} />
-                  )}
-
-                  {drillState.revealed && (
-                    <div
-                      className="card"
-                      style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: 16 }}
-                    >
-                      <div style={{ fontWeight: 700, fontSize: 14.5, color: 'var(--sage)' }}>
-                        Drill Reference Solution
-                      </div>
-                      <p style={{ margin: 0, fontSize: 14 }}>
-                        <strong>Insight:</strong> {activeDrill.perfectSolution.insight}
-                      </p>
-                      <div className="font-mono" style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>
-                        Complexity: {activeDrill.perfectSolution.complexity}
-                      </div>
-                      <PythonEditor
-                        value={activeDrill.perfectSolution.pythonCode}
-                        readOnly
-                        showQuickKeys={false}
-                        minHeight={160}
-                        ariaLabel={`Drill reference solution: ${activeDrill.title}`}
-                      />
-                      {activeDrill.perfectSolution.pitfalls.length > 0 && (
-                        <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13.5, color: 'var(--ink-secondary)' }}>
-                          {activeDrill.perfectSolution.pitfalls.map((p, idx) => (
-                            <li key={idx}>{p}</li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })()}
-          </section>
+          {/* Bottom Follow-Up CTA so user flows right into Follow-Ups after studying */}
+          {followUpCtaCard(false)}
         </div>
       </main>
     </div>

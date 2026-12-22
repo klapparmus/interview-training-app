@@ -6,10 +6,12 @@ import {
   ChevronDown,
   ChevronUp,
   Code2,
+  Download,
   Flame,
   Layers,
   MessageSquare,
   Settings,
+  Smartphone,
 } from 'lucide-react';
 import type { DaySummary } from '../types/curriculum';
 import type { PersistedProgressState } from '../types/state';
@@ -27,6 +29,9 @@ export interface DashboardProps {
   summaries: DaySummary[];
   progress: PersistedProgressState;
   hasGeminiKey: boolean;
+  canInstallApp: boolean;
+  hasNativeInstallPrompt: boolean;
+  onInstallApp: () => void;
   onSelectDay: (day: number) => void;
   onOpenCoding: (day: number) => void;
   onOpenDesign: (day: number) => void;
@@ -44,6 +49,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
   summaries,
   progress,
   hasGeminiKey,
+  canInstallApp,
+  hasNativeInstallPrompt,
+  onInstallApp,
   onSelectDay,
   onOpenCoding,
   onOpenDesign,
@@ -179,6 +187,65 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
       <main className="app-shell">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
+          {/* Android / Mobile Install App Card (hides automatically once installed) */}
+          {canInstallApp && (
+            <section
+              aria-label="Install app on your phone"
+              className="card"
+              style={{
+                padding: '14px 16px',
+                borderColor: 'var(--accent-border)',
+                backgroundColor: 'var(--accent-soft)',
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 11, minWidth: 0, flex: '1 1 200px' }}>
+                <div
+                  aria-hidden="true"
+                  style={{
+                    width: 38,
+                    height: 38,
+                    borderRadius: 11,
+                    backgroundColor: '#FFFFFF',
+                    border: '1px solid var(--accent-border)',
+                    color: 'var(--accent)',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                  }}
+                >
+                  <Smartphone size={19} />
+                </div>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontWeight: 700, fontSize: 14.5, color: 'var(--ink)', lineHeight: 1.3 }}>
+                    Install on your phone
+                  </div>
+                  <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', lineHeight: 1.4 }}>
+                    {hasNativeInstallPrompt
+                      ? 'One-tap full-screen app with offline Python.'
+                      : 'Full-screen Android & iPhone app — works offline.'}
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                className="btn btn-primary"
+                data-testid="install-pwa-btn"
+                onClick={onInstallApp}
+                style={{ padding: '0 16px', flexShrink: 0 }}
+              >
+                <Download size={16} aria-hidden="true" />
+                <span>Install App</span>
+              </button>
+            </section>
+          )}
+
           {/* Calm Summary Progress Card */}
           <section className="card" aria-label="30-day sprint progress">
             <div
@@ -369,9 +436,13 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   onClick={() => onOpenCoding(activeSummary.day)}
                 >
                   <span>
-                    {isCodingDone
-                      ? 'Review Coding Session'
-                      : `Start Day ${activeSummary.day} Coding`}
+                    {todayCoding?.phase === 'sprint'
+                      ? `Resume Day ${activeSummary.day} Coding`
+                      : todayCoding?.phase === 'followups'
+                        ? `Continue Day ${activeSummary.day} Follow-Ups`
+                        : isCodingDone
+                          ? 'Review Coding Session'
+                          : `Start Day ${activeSummary.day} Coding`}
                   </span>
                   <ArrowRight size={17} aria-hidden="true" />
                 </button>
