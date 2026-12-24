@@ -367,7 +367,7 @@ test.describe('Full-Cycle E2E Interview Walkthrough', () => {
     ).toEqual([]);
   });
 
-  test('Test 3 — Full Conversational System Design Exercise E2E Cycle (3-Phase UX, 4-Stage Chat, Rubric, Architecture SVG, 2 Drills)', async ({
+  test('Test 3 — Full Guided System Design Studio E2E Cycle (Clarify Q&A, Tap-to-Build Live Whiteboard, Staff+ Probes, Step-by-Step Reference Architecture & Diff)', async ({
     page,
   }, testInfo) => {
     const isMobileProject = testInfo.project.name.startsWith('mobile');
@@ -383,108 +383,131 @@ test.describe('Full-Cycle E2E Interview Walkthrough', () => {
 
     await page.getByTestId('open-design-cta').click();
 
+    // Phase 1: Question First (zero spoilers)
     const startDesignBtn = page.getByTestId('start-design-sprint');
     await expect(startDesignBtn).toBeVisible();
     await expect(page.getByTestId('design-rubric')).toHaveCount(0);
-    await expect(page.getByTestId('architecture-diagram')).toHaveCount(0);
+    await expect(page.getByTestId('progressive-architecture')).toHaveCount(0);
     if (isMobileProject) {
       await expectNoHorizontalOverflow(page);
     }
 
+    // Enter Guided Design Studio -> Step 1: Clarify & Scope
     await startDesignBtn.click();
     const timerDisplay = page.getByTestId('design-timer-display');
     await expect(timerDisplay).toBeVisible();
     await expect(timerDisplay).toHaveText(/^(30:00|29:[45]\d)$/);
 
-    const interviewerBubbles = page.locator('.chat-bubble-interviewer');
-    const candidateBubbles = page.locator('.chat-bubble-candidate');
-    await expect(interviewerBubbles).toHaveCount(1);
-    if (isMobileProject) {
-      await expectNoHorizontalOverflow(page);
-    }
+    // Tap clarifying questions to uncover exact QPS, p99 SLA, and safety policy
+    await page.getByTestId('clarify-question-0').click();
+    await expect(page.getByTestId('clarify-answer-0')).toBeVisible();
+    await page.getByTestId('clarify-question-1').click();
+    await expect(page.getByTestId('clarify-answer-1')).toBeVisible();
+    await page.getByTestId('clarify-question-2').click();
+    await expect(page.getByTestId('clarify-answer-2')).toBeVisible();
 
-    // Bigger full-width Design Answer Box (default >=110px tall, >=85% width on mobile, Expand Box >=220px tall)
-    const textarea = page.getByTestId('design-answer-textarea');
-    await expect(textarea).toBeVisible();
-    const defaultBox = await textarea.boundingBox();
-    expect(defaultBox).not.toBeNull();
-    expect(defaultBox!.height).toBeGreaterThanOrEqual(110);
+    const scopeBox = page.getByTestId('design-scope-textarea');
+    await expect(scopeBox).toBeVisible();
+    const scopeRect = await scopeBox.boundingBox();
+    expect(scopeRect).not.toBeNull();
+    expect(scopeRect!.height).toBeGreaterThanOrEqual(110);
     if (isMobileProject) {
       const vpWidth = await page.evaluate(() => window.innerWidth);
-      expect(defaultBox!.width).toBeGreaterThanOrEqual(vpWidth * 0.85);
+      expect(scopeRect!.width).toBeGreaterThanOrEqual(vpWidth * 0.8);
     }
 
-    const expandToggle = page.getByTestId('toggle-expand-composer');
-    await expandToggle.click();
-    const expandedBox = await textarea.boundingBox();
-    expect(expandedBox).not.toBeNull();
-    expect(expandedBox!.height).toBeGreaterThanOrEqual(220);
-    await expandToggle.click();
-
-    const composer = page.locator('.design-composer-wrap');
-    const firstQuickChip = composer.locator('.scroll-strip button').first();
-    await expect(firstQuickChip).toBeVisible();
-    await firstQuickChip.click();
-
-    const seededText = await textarea.inputValue();
-    expect(seededText.trim().length).toBeGreaterThan(0);
-
-    await textarea.fill(
-      `${seededText}\nTarget 50k QPS peak with p99 latency < 40ms. I would run fast deterministic safety pre-filtering and token-bucket rate limiting at the edge before invoking heavyweight classifiers, using Redis counters and fail-closed defaults for high-risk traffic.`,
+    await scopeBox.fill(
+      'Peak 120k RPS with strict 25ms p99 latency budget. High-risk safety policies fail closed while low-risk routes fail open with async audit.',
     );
-    await page.getByTestId('send-design-reply').click();
+    await page.getByTestId('check-scope-btn').click();
+    await expect(page.getByTestId('scope-feedback-panel')).toBeVisible();
+    if (isMobileProject) {
+      await expectNoHorizontalOverflow(page);
+    }
 
-    await expect(candidateBubbles).toHaveCount(1);
-    await expect(interviewerBubbles).toHaveCount(2);
+    // Step 2: Interactive Tap-to-Build Live Whiteboard
+    await page.getByTestId('goto-whiteboard-btn').click();
+    await expect(page.getByTestId('live-whiteboard-empty')).toBeVisible();
 
-    // Live Interviewer Whiteboard Diagram drawn directly inside chat showing how candidate's components connect!
-    const liveChatDiagram = page.getByTestId('interviewer-live-diagram').first();
-    await expect(liveChatDiagram).toBeVisible();
-    await expect(liveChatDiagram.locator('svg')).toBeVisible();
-    expect(await liveChatDiagram.locator('[data-arch-node]').count()).toBeGreaterThanOrEqual(3);
-    expect(await liveChatDiagram.locator('svg path').count()).toBeGreaterThan(0);
+    const palette = page.getByTestId('component-palette');
+    const paletteBtns = palette.locator('button[data-testid^="palette-btn-"]');
+    const btnCount = await paletteBtns.count();
+    expect(btnCount).toBeGreaterThanOrEqual(6);
 
-    await textarea.fill(
-      'For high-level APIs and schema, I would define Python @dataclass contracts for EvalRequest and PolicyVerdict, route synchronous low-latency safety checks through gRPC workers, fan out audit logs asynchronously via Kafka into Postgres/ClickHouse, and isolate noisy tenants with per-org quotas and circuit breakers.',
+    // Tap 4 components and verify Live Whiteboard SVG renders & auto-wires immediately
+    await paletteBtns.nth(0).click();
+    await paletteBtns.nth(1).click();
+    await paletteBtns.nth(3).click();
+    await paletteBtns.nth(btnCount - 1).click();
+
+    const liveBoard = page.getByTestId('live-whiteboard-diagram');
+    await expect(liveBoard).toBeVisible();
+    expect(await liveBoard.locator('[data-arch-node]').count()).toBeGreaterThanOrEqual(4);
+    expect(await liveBoard.locator('svg path').count()).toBeGreaterThan(0);
+
+    // Verify generous expandable Flow explanation textarea
+    const flowTextarea = page.getByTestId('design-flow-textarea');
+    const flowRect = await flowTextarea.boundingBox();
+    expect(flowRect).not.toBeNull();
+    expect(flowRect!.height).toBeGreaterThanOrEqual(110);
+
+    await page.getByTestId('toggle-expand-composer').click();
+    const expandedRect = await flowTextarea.boundingBox();
+    expect(expandedRect).not.toBeNull();
+    expect(expandedRect!.height).toBeGreaterThanOrEqual(220);
+    await page.getByTestId('toggle-expand-composer').click();
+
+    await flowTextarea.fill(
+      'API Gateway -> Safety Classifier -> Kafka -> ClickHouse. Define Python @dataclass SafetyDecision with policy_version and audit trace.',
     );
-    await page.getByTestId('send-design-reply').click();
+    await page.getByTestId('check-architecture-btn').click();
+    await expect(page.getByTestId('architecture-critique-panel')).toBeVisible();
+    if (isMobileProject) {
+      await expectNoHorizontalOverflow(page);
+    }
 
-    await expect(candidateBubbles).toHaveCount(2);
-    await expect(interviewerBubbles).toHaveCount(3);
-    // Updated diagram highlights newly added components
-    const latestChatDiagram = page.getByTestId('interviewer-live-diagram').last();
-    await expect(latestChatDiagram).toBeVisible();
-    expect(await latestChatDiagram.locator('[data-highlighted="true"]').count()).toBeGreaterThan(0);
+    // Step 3: Anthropic Staff+ Failure Modes & Trade-Off Deep Dives
+    await page.getByTestId('goto-deep-dive-btn').click();
 
-    // Flip to dedicated Live Diagram tab & verify full-width whiteboard
-    const whiteboardTab = page.getByTestId('design-view-whiteboard');
-    await expect(whiteboardTab).toContainText(/Live Diagram \(\d+\)/);
-    await whiteboardTab.click();
-    const fullWhiteboard = page.getByTestId('live-whiteboard-diagram');
-    await expect(fullWhiteboard).toBeVisible();
-    expect(await fullWhiteboard.locator('[data-arch-node]').count()).toBeGreaterThanOrEqual(5);
+    await page.locator('[data-testid^="probe-0-opt-"][data-strong="true"]').first().click();
+    await page.getByTestId('probe-defense-0').fill(
+      'We run deterministic blocklists in <2ms before invoking GPU classifiers, trading small memory overhead for 10x lower GPU cost and tighter p99.',
+    );
+    await page.getByTestId('check-probe-0').click();
+    await expect(page.getByTestId('probe-feedback-0')).toBeVisible();
+
+    await page.locator('[data-testid^="probe-1-opt-"][data-strong="true"]').first().click();
+    await page.getByTestId('probe-defense-1').fill(
+      'Per-org token buckets isolate the 2% hot keys while circuit breakers fail closed on high-severity categories to protect safety invariants.',
+    );
+    await page.getByTestId('check-probe-1').click();
+    await expect(page.getByTestId('probe-feedback-1')).toBeVisible();
 
     if (isMobileProject) {
       await expectNoHorizontalOverflow(page);
     }
 
-    await page.getByTestId('submit-design-early').click();
+    // Phase 3: Step-by-Step Progressive Reference Architecture + Whiteboard Diff + Python APIs + Drills
+    await page.getByTestId('finish-design-studio-btn').click();
+
+    const progArch = page.getByTestId('progressive-architecture');
+    await expect(progArch).toBeVisible();
+    const archCounter = page.getByTestId('arch-step-counter');
+    await expect(archCounter).toHaveText(/^Step 1 of [2-9]$/);
+    const step1Nodes = await progArch.locator('[data-arch-node]').count();
+    await page.getByRole('button', { name: 'Next architecture layer' }).click();
+    await expect(archCounter).toHaveText(/^Step 2 of [2-9]$/);
+    const step2Nodes = await progArch.locator('[data-arch-node]').count();
+    expect(step2Nodes).toBeGreaterThan(step1Nodes);
+
+    const diffCard = page.getByTestId('whiteboard-diff-card');
+    await expect(diffCard).toBeVisible();
+    await expect(page.getByTestId('candidate-final-whiteboard')).toBeVisible();
 
     const rubric = page.getByTestId('design-rubric');
     await expect(rubric).toBeVisible();
     await expect(rubric.getByText(/Criteria Hit/)).toBeVisible();
     expect(await rubric.locator('input[type="checkbox"]').count()).toBeGreaterThan(0);
-
-    // Candidate's live whiteboard + Reference Architecture both shown for comparison
-    const candidateFinalBoard = page.getByTestId('candidate-final-whiteboard');
-    await expect(candidateFinalBoard).toBeVisible();
-    expect(await candidateFinalBoard.locator('[data-arch-node]').count()).toBeGreaterThanOrEqual(5);
-
-    const archDiagram = page.getByTestId('architecture-diagram');
-    await expect(archDiagram).toBeVisible();
-    await expect(archDiagram.locator('svg')).toBeVisible();
-    expect(await archDiagram.locator('[data-arch-node]').count()).toBeGreaterThan(0);
-    expect(await archDiagram.locator('svg path').count()).toBeGreaterThan(0);
 
     await expect(
       page.getByLabel('Reference Python API and data schema'),
@@ -496,7 +519,6 @@ test.describe('Full-Cycle E2E Interview Walkthrough', () => {
       }),
     ).toBeVisible();
 
-    // Verify Design Drill Twist badge stays strictly inside mobile width
     const designTwistBadge = page.locator('.badge-wrap', { hasText: /Twist:/i }).first();
     await expect(designTwistBadge).toBeVisible();
     const dtBox = await designTwistBadge.boundingBox();

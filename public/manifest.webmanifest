@@ -1,8 +1,9 @@
 {
   "id": "./",
+  "lang": "en",
   "name": "The Interview Training App — Interview Coach",
   "short_name": "Interview Coach",
-  "description": "30-day Anthropic Staff+ Safeguards Evals sprint PWA: daily Python 3 coding with step-by-step data structure traces and conversational system design.",
+  "description": "30-day Anthropic Staff+ Safeguards Evals sprint PWA: daily Python 3 coding with step-by-step data structure traces and interactive system design studio.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
@@ -10,6 +11,7 @@
   "orientation": "any",
   "background_color": "#FAF9F6",
   "theme_color": "#FAF9F6",
+  "prefer_related_applications": false,
   "categories": ["education", "productivity"],
   "icons": [
     {
@@ -35,6 +37,22 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
+    }
+  ],
+  "screenshots": [
+    {
+      "src": "./screenshots/mobile-coding.png",
+      "sizes": "750x1334",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Viewport-fit mobile Python 3 coding pad with Quick-Key Toolbar"
+    },
+    {
+      "src": "./screenshots/mobile-design.png",
+      "sizes": "750x1334",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Guided System Design Studio with live interactive architecture whiteboard"
     }
   ]
 }

@@ -1,11 +1,22 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Copy, Download, Smartphone, X } from 'lucide-react';
-import type { DevicePlatform } from '../hooks/usePwaInstall';
+import {
+  Check,
+  Copy,
+  Download,
+  ExternalLink,
+  Smartphone,
+  X,
+} from 'lucide-react';
+import {
+  DEDICATED_PWA_URL,
+  type DevicePlatform,
+} from '../hooks/usePwaInstall';
 
 export interface InstallAppModalProps {
   open: boolean;
   platform: DevicePlatform;
   isInAppBrowser: boolean;
+  isSharedGithubOrigin?: boolean;
   onClose: () => void;
 }
 
@@ -13,6 +24,7 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({
   open,
   platform,
   isInAppBrowser,
+  isSharedGithubOrigin = false,
   onClose,
 }) => {
   const [copiedUrl, setCopiedUrl] = useState(false);
@@ -31,14 +43,15 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({
 
   if (!open) return null;
 
-  const currentUrl =
-    typeof window !== 'undefined'
+  const targetInstallUrl = isSharedGithubOrigin
+    ? DEDICATED_PWA_URL
+    : typeof window !== 'undefined'
       ? window.location.href
-      : 'https://klapparmus.github.io/interview-training-app/';
+      : DEDICATED_PWA_URL;
 
   const handleCopyUrl = async () => {
     try {
-      await navigator.clipboard?.writeText(currentUrl);
+      await navigator.clipboard?.writeText(targetInstallUrl);
       setCopiedUrl(true);
       window.setTimeout(() => setCopiedUrl(false), 2000);
     } catch {
@@ -112,6 +125,41 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({
           </button>
         </div>
 
+        {isSharedGithubOrigin && (
+          <div
+            style={{
+              padding: '14px 16px',
+              borderRadius: 12,
+              backgroundColor: 'var(--accent-soft)',
+              border: '1px solid var(--accent-border)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+              fontSize: 13.5,
+              lineHeight: 1.55,
+              color: 'var(--ink)',
+            }}
+          >
+            <div>
+              <strong>Why Android Chrome blocked install here:</strong> Android
+              Chrome only lets you install one app per{' '}
+              <code className="font-mono">github.io</code> domain (so if Yoga
+              Coach is already installed on{' '}
+              <code className="font-mono">klapparmus.github.io</code>, Chrome
+              refuses a second app on the same domain).
+            </div>
+            <a
+              href={DEDICATED_PWA_URL}
+              className="btn btn-primary btn-full"
+              data-testid="open-dedicated-install-link"
+              style={{ textDecoration: 'none' }}
+            >
+              <ExternalLink size={16} aria-hidden="true" />
+              <span>Open Dedicated Installable Link</span>
+            </a>
+          </div>
+        )}
+
         {isInAppBrowser && (
           <div
             style={{
@@ -131,8 +179,19 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({
           </div>
         )}
 
-        <div className="card-subtle" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 14.5 }}>
+        <div
+          className="card-subtle"
+          style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              fontWeight: 700,
+              fontSize: 14.5,
+            }}
+          >
             <Smartphone size={16} color="var(--accent)" aria-hidden="true" />
             <span>
               {platform === 'ios'
@@ -162,8 +221,8 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({
                 Scroll down and tap <strong>Add to Home Screen</strong>.
               </li>
               <li>
-                Tap <strong>Add</strong> — Interview Coach opens full-screen without
-                browser bars.
+                Tap <strong>Add</strong> — Interview Coach opens full-screen
+                without browser bars.
               </li>
             </ol>
           ) : (
@@ -179,14 +238,19 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({
               }}
             >
               <li>
-                Open this page in <strong>Google Chrome</strong> on Android.
+                Open{' '}
+                <strong style={{ wordBreak: 'break-all' }}>
+                  interview-coach.cathrineantal.workers.dev
+                </strong>{' '}
+                in <strong>Google Chrome</strong> on Android.
               </li>
               <li>
-                Tap the <strong>⋮</strong> menu in the top-right corner of Chrome.
+                Tap <strong>Install App</strong> at the top of the page, or tap
+                Chrome’s <strong>⋮</strong> menu → <strong>Install app</strong>.
               </li>
               <li>
-                Tap <strong>Install app</strong> (or <strong>Add to Home screen</strong>)
-                and confirm <strong>Install</strong>.
+                Confirm <strong>Install</strong> — it adds a standalone Android
+                app icon to your home screen and works offline.
               </li>
             </ol>
           )}

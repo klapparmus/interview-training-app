@@ -1,20 +1,25 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
+  ArrowRight,
   Check,
   CheckCircle2,
   Clock,
   Copy,
+  Flame,
+  HelpCircle,
   Layers,
+  Lightbulb,
   Loader2,
   Maximize2,
-  MessageSquare,
   Mic,
   MicOff,
   Minimize2,
   Pause,
   Play,
-  Send,
+  Plus,
+  ShieldAlert,
   Sparkles,
 } from 'lucide-react';
 import type { DesignDrill, SystemDesignProblem } from '../types/curriculum';
@@ -22,12 +27,22 @@ import type {
   AppSettings,
   ChatTurn,
   DesignProgress,
+  DesignStudioStep,
   DrillDesignProgress,
 } from '../types/state';
+import { evaluateRubricFromTranscript } from '../engine/designInterviewer';
 import {
-  evaluateRubricFromTranscript,
-  runDesignTurn,
-} from '../engine/designInterviewer';
+  buildClarifyingQuestions,
+  buildComponentPalette,
+  buildProgressiveReferenceSteps,
+  buildStaffProbes,
+  buildStudioWhiteboard,
+  critiqueStudioArchitecture,
+  diffWhiteboardVsReference,
+  evaluateProbeDefense,
+  evaluateScopeDraft,
+  type PaletteComponent,
+} from '../engine/designStudio';
 import {
   buildCopyableDesignCritiquePrompt,
   callGeminiText,
@@ -36,6 +51,7 @@ import {
 import { pauseTimer, resumeTimer, startTimer } from '../storage/progressStore';
 import { useWallClockTimer } from '../hooks/useWallClockTimer';
 import { ArchitectureDiagramView } from './ArchitectureDiagramView';
+import { ProgressiveArchitectureView } from './ProgressiveArchitectureView';
 import { PythonEditor } from './PythonEditor';
 import { RichInlineText } from './RichInlineText';
 
@@ -98,12 +114,88 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
-const STAGE_SHORT_LABELS = [
-  '1. Scope & Math',
-  '2. High-Level & Python APIs',
-  '3. Deep Dive',
-  '4. Wrap-Up',
+const TIER_GROUP_LABELS: Record<PaletteComponent['tier'], string> = {
+  edge: 'Edge & Ingress',
+  core: 'Core Services',
+  async: 'Async & Streaming',
+  store: 'Storage & State',
+};
+
+const TIER_ORDER: readonly PaletteComponent['tier'][] = [
+  'edge',
+  'core',
+  'async',
+  'store',
 ];
+
+function buildStudioTranscript(
+  problem: SystemDesignProblem,
+  progress: DesignProgress,
+): ChatTurn[] {
+  const turns: ChatTurn[] = [...(progress.transcript ?? [])];
+  const existingIds = new Set(turns.map((t) => t.id));
+  const now = Date.now();
+
+  const scopeText = (progress.scopeDraft ?? '').trim();
+  if (scopeText && !existingIds.has('studio-scope')) {
+    turns.push({
+      id: 'studio-scope',
+      role: 'candidate',
+      stage: 'scope',
+      text: scopeText,
+      timestampMs: now,
+    });
+  }
+
+  const palette = buildComponentPalette(problem);
+  const selectedIds = progress.selectedPaletteIds ?? [];
+  const selectedNames = palette
+    .filter((p) => selectedIds.includes(p.id))
+    .map((p) => `${p.label} (${p.sub})`)
+    .join(', ');
+  const flowText = (progress.customFlowNotes ?? '').trim();
+  const archCombined = [
+    selectedNames ? `Selected components: ${selectedNames}.` : '',
+    flowText,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  if (archCombined && !existingIds.has('studio-arch')) {
+    turns.push({
+      id: 'studio-arch',
+      role: 'candidate',
+      stage: 'high_level',
+      text: archCombined,
+      timestampMs: now,
+    });
+  }
+
+  const probes = buildStaffProbes(problem);
+  probes.forEach((probe, idx) => {
+    const choiceId = progress.probeChoices?.[probe.id];
+    const chosenOpt = probe.options.find((o) => o.id === choiceId);
+    const defense = (progress.probeAnswers?.[probe.id] ?? '').trim();
+    const combined = [
+      chosenOpt ? `Chosen strategy: ${chosenOpt.label}` : '',
+      defense ? `Defense: ${defense}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    if (combined && !existingIds.has(`studio-probe-${idx}`)) {
+      turns.push({
+        id: `studio-probe-${idx}`,
+        role: 'candidate',
+        stage: idx === 0 ? 'deep_dive' : 'wrap_up',
+        text: combined,
+        timestampMs: now,
+      });
+    }
+  });
+
+  return turns;
+}
 
 export const DesignSession: React.FC<DesignSessionProps> = ({
   problem,
@@ -114,38 +206,71 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
   onUpdateDrillProgress,
   onBack,
 }) => {
-  const [replyDraft, setReplyDraft] = useState('');
-  const [composerExpanded, setComposerExpanded] = useState(false);
-  const [sprintView, setSprintView] = useState<'chat' | 'whiteboard'>('chat');
-  const [isSending, setIsSending] = useState(false);
-  const [isListening, setIsListening] = useState(false);
+  const [flowExpanded, setFlowExpanded] = useState(false);
+  const [listeningTarget, setListeningTarget] = useState<string | null>(null);
   const [copiedSchema, setCopiedSchema] = useState(false);
   const [copiedCritique, setCopiedCritique] = useState(false);
   const [isAskingGemini, setIsAskingGemini] = useState(false);
+  const [isAskingDiagramGemini, setIsAskingDiagramGemini] = useState(false);
+  const [diagramGeminiNote, setDiagramGeminiNote] = useState<string | null>(null);
   const [geminiError, setGeminiError] = useState<string | null>(null);
   const [drillChecks, setDrillChecks] = useState<Record<string, boolean>>({});
 
-  const transcriptEndRef = useRef<HTMLDivElement | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
-
   const speechSupported = useMemo(() => Boolean(getSpeechRecognitionCtor()), []);
 
-  const latestLiveDiagramTurn = useMemo(() => {
-    for (let i = progress.transcript.length - 1; i >= 0; i -= 1) {
-      const turn = progress.transcript[i];
-      if (turn.role === 'interviewer' && turn.diagram && turn.diagram.nodes.length > 0) {
-        return turn;
-      }
-    }
-    return null;
-  }, [progress.transcript]);
+  const clarifyingQuestions = useMemo(
+    () => buildClarifyingQuestions(problem),
+    [problem],
+  );
+  const palette = useMemo(() => buildComponentPalette(problem), [problem]);
+  const staffProbes = useMemo(() => buildStaffProbes(problem), [problem]);
+  const progressiveSteps = useMemo(
+    () => buildProgressiveReferenceSteps(problem),
+    [problem],
+  );
+
+  const studioStep: DesignStudioStep = progress.studioStep ?? 'clarify';
+  const askedClarifierIds = progress.askedClarifierIds ?? [];
+  const scopeDraft = progress.scopeDraft ?? '';
+  const scopeChecked = Boolean(progress.scopeChecked);
+  const selectedPaletteIds = progress.selectedPaletteIds ?? [];
+  const customFlowNotes = progress.customFlowNotes ?? '';
+  const architectureChecked = Boolean(progress.architectureChecked);
+  const probeAnswers = progress.probeAnswers ?? {};
+  const probeChoices = progress.probeChoices ?? {};
+  const probeChecked = progress.probeChecked ?? {};
+
+  const liveWhiteboard = useMemo(
+    () => buildStudioWhiteboard(problem, selectedPaletteIds, customFlowNotes),
+    [problem, selectedPaletteIds, customFlowNotes],
+  );
+
+  const scopeFeedback = useMemo(
+    () => evaluateScopeDraft(problem, scopeDraft, askedClarifierIds.length),
+    [problem, scopeDraft, askedClarifierIds.length],
+  );
+
+  const architectureCritique = useMemo(
+    () =>
+      critiqueStudioArchitecture(
+        problem,
+        selectedPaletteIds,
+        liveWhiteboard,
+        customFlowNotes,
+      ),
+    [problem, selectedPaletteIds, liveWhiteboard, customFlowNotes],
+  );
+
+  const whiteboardDiff = useMemo(
+    () => diffWhiteboardVsReference(liveWhiteboard, problem.perfectAnswer.architecture),
+    [liveWhiteboard, problem.perfectAnswer.architecture],
+  );
 
   useEffect(() => {
-    setReplyDraft('');
-    setComposerExpanded(false);
-    setSprintView('chat');
+    setFlowExpanded(false);
     setGeminiError(null);
+    setDiagramGeminiNote(null);
     return () => {
       try {
         recognitionRef.current?.stop();
@@ -153,21 +278,15 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
         // Ignore
       }
       recognitionRef.current = null;
-      setIsListening(false);
+      setListeningTarget(null);
     };
   }, [problem.id]);
-
-  // Smooth scroll transcript to newest turn when in chat view
-  useEffect(() => {
-    if (progress.phase === 'sprint' && sprintView === 'chat') {
-      transcriptEndRef.current?.scrollIntoView?.({ behavior: 'smooth' });
-    }
-  }, [progress.transcript.length, progress.phase, sprintView]);
 
   const handleFinishSprint = useCallback(() => {
     const now = Date.now();
     onUpdateProgress((prev) => {
-      const autoRubric = evaluateRubricFromTranscript(problem, prev.transcript);
+      const fullTranscript = buildStudioTranscript(problem, prev);
+      const autoRubric = evaluateRubricFromTranscript(problem, fullTranscript);
       const mergedChecked = Array.from(
         new Set([...prev.checkedRubricIds, ...autoRubric.hitIds]),
       );
@@ -190,29 +309,13 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
 
   const handleStartSprint = (): void => {
     const now = Date.now();
-    const stage1 = problem.stages[0];
-    onUpdateProgress((prev) => {
-      const seededTranscript: ChatTurn[] =
-        prev.transcript.length > 0
-          ? prev.transcript
-          : [
-              {
-                id: `turn-opening-${now}`,
-                role: 'interviewer',
-                stage: stage1.stage,
-                text: stage1.interviewerOpening,
-                timestampMs: now,
-                source: 'curated',
-              },
-            ];
-      return {
-        ...prev,
-        phase: 'sprint',
-        timer: startTimer(prev.timer, now),
-        transcript: seededTranscript,
-      };
-    });
-    setSprintView('chat');
+    onUpdateProgress((prev) => ({
+      ...prev,
+      phase: 'sprint',
+      studioStep: prev.studioStep ?? 'clarify',
+      timer: startTimer(prev.timer, now),
+    }));
+    window.scrollTo?.({ top: 0 });
   };
 
   const handleTogglePause = (): void => {
@@ -226,32 +329,35 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
     }));
   };
 
-  const clampedStageIdx = Math.max(
-    0,
-    Math.min(progress.currentStageIndex, problem.stages.length - 1),
-  );
-  const currentStage = problem.stages[clampedStageIdx];
-
-  const handleInsertChip = (template: string): void => {
-    setReplyDraft((prev) => {
-      const prefix = prev.trim().length > 0 ? `${prev.trimEnd()}\n` : '';
-      return `${prefix}${template}`;
-    });
-    textareaRef.current?.focus();
+  const handleSetStudioStep = (next: DesignStudioStep): void => {
+    onUpdateProgress((prev) => ({
+      ...prev,
+      studioStep: next,
+    }));
+    window.scrollTo?.({ top: 0 });
   };
 
-  const handleToggleVoice = (): void => {
+  const handleToggleVoice = (
+    targetId: string,
+    onAppend: (spoken: string) => void,
+  ): void => {
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) return;
 
-    if (isListening) {
+    if (listeningTarget === targetId) {
       try {
         recognitionRef.current?.stop();
       } catch {
         // Ignore
       }
-      setIsListening(false);
+      setListeningTarget(null);
       return;
+    }
+
+    try {
+      recognitionRef.current?.stop();
+    } catch {
+      // Ignore
     }
 
     try {
@@ -262,84 +368,75 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
       recognition.onresult = (event) => {
         const spoken = event.results?.[0]?.[0]?.transcript?.trim();
         if (spoken) {
-          setReplyDraft((prev) => (prev.trim() ? `${prev.trim()} ${spoken}` : spoken));
+          onAppend(spoken);
         }
       };
-      recognition.onerror = () => {
-        setIsListening(false);
-      };
-      recognition.onend = () => {
-        setIsListening(false);
-      };
+      recognition.onerror = () => setListeningTarget(null);
+      recognition.onend = () => setListeningTarget(null);
       recognitionRef.current = recognition;
-      setIsListening(true);
+      setListeningTarget(targetId);
       recognition.start();
     } catch {
-      setIsListening(false);
+      setListeningTarget(null);
     }
   };
 
-  const handleSendReply = async (): Promise<void> => {
-    const trimmed = replyDraft.trim();
-    if (!trimmed || isSending) return;
-
-    setIsSending(true);
-    setReplyDraft('');
-    setComposerExpanded(false);
-    setSprintView('chat');
-
-    const now = Date.now();
-    const candidateTurn: ChatTurn = {
-      id: `candidate-${now}`,
-      role: 'candidate',
-      stage: currentStage.stage,
-      text: trimmed,
-      timestampMs: now,
-    };
-
-    const transcriptWithCandidate = [...progress.transcript, candidateTurn];
-
-    onUpdateProgress((prev) => ({
-      ...prev,
-      transcript: [...prev.transcript, candidateTurn],
-    }));
-
-    try {
-      const result = await runDesignTurn(
-        problem,
-        clampedStageIdx,
-        transcriptWithCandidate,
-        trimmed,
-        settings,
-      );
-
-      const nextStage =
-        problem.stages[
-          Math.max(0, Math.min(result.nextStageIndex, problem.stages.length - 1))
-        ];
-
-      const interviewerTurn: ChatTurn = {
-        id: `interviewer-${Date.now()}`,
-        role: 'interviewer',
-        stage: nextStage.stage,
-        text: result.reply,
-        timestampMs: Date.now(),
-        source: result.source,
-        diagram: result.diagram,
-        diagramCaption: result.diagramCaption,
-        newNodeIds: result.newNodeIds,
-      };
-
-      onUpdateProgress((prev) => ({
+  const handleToggleClarifier = (id: string): void => {
+    onUpdateProgress((prev) => {
+      const existing = prev.askedClarifierIds ?? [];
+      if (existing.includes(id)) return prev;
+      return {
         ...prev,
-        currentStageIndex: result.nextStageIndex,
-        transcript: [...prev.transcript, interviewerTurn],
-        checkedRubricIds: Array.from(
-          new Set([...prev.checkedRubricIds, ...result.rubric.hitIds]),
-        ),
-      }));
+        askedClarifierIds: [...existing, id],
+      };
+    });
+  };
+
+  const handleTogglePaletteComponent = (id: string): void => {
+    onUpdateProgress((prev) => {
+      const existing = prev.selectedPaletteIds ?? [];
+      const next = existing.includes(id)
+        ? existing.filter((item) => item !== id)
+        : [...existing, id];
+      return {
+        ...prev,
+        selectedPaletteIds: next,
+      };
+    });
+  };
+
+  const handleAskGeminiDiagramCritique = async (): Promise<void> => {
+    if (!settings.geminiApiKey.trim() || isAskingDiagramGemini) return;
+    setIsAskingDiagramGemini(true);
+    setGeminiError(null);
+    try {
+      const nodesSummary = liveWhiteboard.nodes
+        .map((n) => `${n.label} [${n.tier}]`)
+        .join(', ');
+      const edgesSummary = liveWhiteboard.edges
+        .map((e) => `${e.from} -> ${e.to}${e.label ? ` (${e.label})` : ''}`)
+        .join('; ');
+      const systemInstruction =
+        'You are a pragmatic Anthropic Staff+ Safeguards & Evals interviewer critiquing a candidate\'s live architecture whiteboard. Keep it under 160 words with 3 crisp bullets: what is solid, the sharpest missing piece or bottleneck, and one direct follow-up question.';
+      const userPrompt = [
+        `Problem: ${problem.title}`,
+        `Prompt: ${problem.prompt}`,
+        `Candidate whiteboard components: ${nodesSummary || '(none yet)'}`,
+        `Candidate connections: ${edgesSummary || '(none yet)'}`,
+        `Candidate wiring notes: ${customFlowNotes || '(none)'}`,
+      ].join('\n');
+      const res = await callGeminiText(
+        settings.geminiApiKey,
+        settings.geminiModel,
+        systemInstruction,
+        userPrompt,
+      );
+      setDiagramGeminiNote(res.text);
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : 'Unable to reach Gemini API.';
+      setGeminiError(redactApiKey(raw, settings.geminiApiKey));
     } finally {
-      setIsSending(false);
+      setIsAskingDiagramGemini(false);
     }
   };
 
@@ -348,11 +445,12 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
     setIsAskingGemini(true);
     setGeminiError(null);
     try {
+      const fullTranscript = buildStudioTranscript(problem, progress);
       const systemInstruction =
-        'You are a pragmatic Anthropic Staff+ Safeguards & Evals System Design interviewer grading a mock design interview. Be crisp, direct, and actionable (under 240 words). Use clear bullets covering strengths, top Staff+ gaps, and one concrete improvement.';
+        'You are a pragmatic Anthropic Staff+ Safeguards & Evals System Design interviewer grading a mock design session. Be crisp, direct, and actionable (under 220 words). Use clear bullets covering strengths, top Staff+ gaps, and one concrete upgrade.';
       const userPrompt = buildCopyableDesignCritiquePrompt(
         problem,
-        progress.transcript,
+        fullTranscript,
       );
       const res = await callGeminiText(
         settings.geminiApiKey,
@@ -373,8 +471,9 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
   };
 
   const handleCopyDesignCritiquePrompt = async (): Promise<void> => {
+    const fullTranscript = buildStudioTranscript(problem, progress);
     const ok = await copyText(
-      buildCopyableDesignCritiquePrompt(problem, progress.transcript),
+      buildCopyableDesignCritiquePrompt(problem, fullTranscript),
     );
     if (ok) {
       setCopiedCritique(true);
@@ -445,39 +544,56 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
               <RichInlineText text={problem.prompt} />
             </div>
 
-            {problem.contextNotes.length > 0 && (
-              <div>
-                <h2
-                  style={{
-                    fontSize: 13,
-                    fontWeight: 700,
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.07em',
-                    color: 'var(--ink-muted)',
-                    marginBottom: 8,
-                  }}
-                >
-                  Baseline Scale & Context
-                </h2>
-                <ul
-                  style={{
-                    margin: 0,
-                    paddingLeft: 20,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 6,
-                    fontSize: 14.5,
-                    color: 'var(--ink-secondary)',
-                  }}
-                >
-                  {problem.contextNotes.map((note, idx) => (
-                    <li key={idx}>
-                      <RichInlineText text={note} />
-                    </li>
-                  ))}
-                </ul>
+            {/* Active Delivery Framework Preview (Hello Interview + Anthropic Staff+) */}
+            <div
+              className="card-subtle"
+              style={{
+                padding: '14px 16px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+              }}
+            >
+              <div
+                style={{
+                  fontSize: 11.5,
+                  fontWeight: 700,
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.07em',
+                  color: 'var(--accent)',
+                }}
+              >
+                How This 30-Min Design Studio Works
               </div>
-            )}
+              <ol
+                style={{
+                  margin: 0,
+                  paddingLeft: 18,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                  fontSize: 13.5,
+                  color: 'var(--ink-secondary)',
+                }}
+              >
+                <li>
+                  <strong>Clarify &amp; Scope (~4m):</strong> Tap clarifying questions to uncover
+                  scale, p99 latency, and failure policies, then sanity-check your math.
+                </li>
+                <li>
+                  <strong>Build Your Whiteboard (~10m):</strong> Tap building blocks to draw your
+                  layered architecture live, wire flows, and get instant diagram critique.
+                </li>
+                <li>
+                  <strong>Stress-Test &amp; Trade-Offs (~10m):</strong> Defend your design against
+                  Anthropic constraint pivots &amp; failure modes.
+                </li>
+                <li>
+                  <strong>Step-by-Step Solution (~6m):</strong> Watch the Reference Architecture
+                  assemble layer-by-layer, diff your whiteboard, and review Python 3 APIs.
+                </li>
+              </ol>
+            </div>
 
             <div
               style={{
@@ -496,7 +612,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                 style={{ minHeight: 52, fontSize: 15.5 }}
               >
                 <Play size={18} aria-hidden="true" />
-                <span>Start 30-Min Design Sprint</span>
+                <span>Start 30-Min Design Studio</span>
               </button>
               <p
                 style={{
@@ -506,8 +622,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                   color: 'var(--ink-muted)',
                 }}
               >
-                Interactive 4-stage interview with a live whiteboard diagram sketching how
-                your components connect.
+                Zero spoilers until you check each step • Built for mobile touch &amp; voice.
               </p>
             </div>
           </article>
@@ -517,19 +632,22 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
   }
 
   // =========================================================================
-  // PHASE 2: 30-MIN CONVERSATIONAL STAFF+ INTERVIEW + LIVE WHITEBOARD
+  // PHASE 2: 3-STEP GUIDED STAFF+ DESIGN STUDIO
   // =========================================================================
   if (progress.phase === 'sprint') {
     const isLowTime = timerSnapshot.remainingMs <= 5 * 60 * 1000;
-    const liveNodeCount = latestLiveDiagramTurn?.diagram?.nodes.length ?? 0;
+    const allProbesChecked = staffProbes.every((p) => Boolean(probeChecked[p.id]));
 
     return (
       <div style={{ minHeight: '100dvh', display: 'flex', flexDirection: 'column' }}>
         <style>{`@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }`}</style>
 
-        {/* Compact Single-Row Sticky Top Bar */}
-        <header className="sticky-topbar" style={{ padding: 'max(6px, env(safe-area-inset-top)) 10px 6px' }}>
-          <div className="sticky-topbar-inner" style={{ maxWidth: 820, gap: 6 }}>
+        {/* Compact Single-Row Top Bar */}
+        <header
+          className="sticky-topbar"
+          style={{ padding: 'max(6px, env(safe-area-inset-top)) 10px 6px' }}
+        >
+          <div className="sticky-topbar-inner" style={{ maxWidth: 880, gap: 6 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
               <button
                 type="button"
@@ -549,7 +667,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                   textOverflow: 'ellipsis',
                 }}
               >
-                Day {problem.day}
+                Day {problem.day} Design
               </span>
             </div>
 
@@ -616,13 +734,13 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                 onClick={handleFinishSprint}
                 style={{ padding: '0 12px', fontSize: 13 }}
               >
-                End & Answer
+                See Answer
               </button>
             </div>
           </div>
         </header>
 
-        {/* Stage Progress + Chat / Live Diagram Switcher */}
+        {/* Clean 3-Step Delivery Framework Stepper */}
         <div
           style={{
             borderBottom: '1px solid var(--border)',
@@ -631,201 +749,655 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
           }}
         >
           <div
+            role="tablist"
+            aria-label="System design studio steps"
             style={{
-              maxWidth: 820,
+              maxWidth: 880,
               margin: '0 auto',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 8,
+              display: 'grid',
+              gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+              gap: 6,
             }}
           >
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                overflowX: 'auto',
-              }}
-              aria-label="Alex Xu 4-stage interview progress"
-            >
-              {problem.stages.map((st, idx) => {
-                const isCurrent = idx === clampedStageIdx;
-                const isPast = idx < clampedStageIdx;
-                return (
-                  <div
-                    key={st.stage}
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 6,
-                      padding: '4px 10px',
-                      borderRadius: 999,
-                      flexShrink: 0,
-                      fontSize: 11.5,
-                      fontWeight: isCurrent ? 700 : 600,
-                      backgroundColor: isCurrent
-                        ? 'var(--accent-soft)'
-                        : isPast
-                          ? 'var(--sage-soft)'
-                          : 'var(--bg-subtle)',
-                      color: isCurrent
-                        ? 'var(--accent)'
-                        : isPast
-                          ? 'var(--sage)'
-                          : 'var(--ink-muted)',
-                      border: isCurrent
-                        ? '1px solid var(--accent-border)'
-                        : '1px solid transparent',
-                    }}
-                  >
-                    <span
-                      style={{
-                        width: 7,
-                        height: 7,
-                        borderRadius: '50%',
-                        backgroundColor: isCurrent
-                          ? 'var(--accent)'
-                          : isPast
-                            ? 'var(--sage)'
-                            : '#C5BFB4',
-                      }}
-                    />
-                    <span>{STAGE_SHORT_LABELS[idx] ?? st.label}</span>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div
-              role="tablist"
-              aria-label="Design workspace view"
-              style={{
-                display: 'grid',
-                gridTemplateColumns: '1fr 1fr',
-                gap: 8,
-              }}
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={sprintView === 'chat'}
-                data-testid="design-view-chat"
-                onClick={() => setSprintView('chat')}
-                className={`mobile-tab-btn ${sprintView === 'chat' ? 'is-active' : ''}`}
-                style={{
-                  border:
-                    sprintView === 'chat'
-                      ? '1px solid var(--accent-border)'
+            {(
+              [
+                { key: 'clarify', label: '1. Clarify', done: scopeChecked, testId: 'studio-step-clarify' },
+                { key: 'whiteboard', label: '2. Whiteboard', done: architectureChecked, testId: 'studio-step-whiteboard' },
+                { key: 'deep_dive', label: '3. Deep Dive', done: allProbesChecked, testId: 'studio-step-deep-dive' },
+              ] as const
+            ).map((step) => {
+              const active = studioStep === step.key;
+              return (
+                <button
+                  key={step.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  data-testid={step.testId}
+                  onClick={() => handleSetStudioStep(step.key)}
+                  style={{
+                    minHeight: 44,
+                    padding: '6px 6px',
+                    borderRadius: 10,
+                    border: active
+                      ? '1.5px solid var(--accent)'
                       : '1px solid var(--border)',
-                  backgroundColor:
-                    sprintView === 'chat' ? 'var(--accent-soft)' : 'var(--bg)',
-                }}
-              >
-                <MessageSquare size={15} aria-hidden="true" />
-                <span>Interview Chat</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={sprintView === 'whiteboard'}
-                data-testid="design-view-whiteboard"
-                onClick={() => setSprintView('whiteboard')}
-                className={`mobile-tab-btn ${sprintView === 'whiteboard' ? 'is-active' : ''}`}
-                style={{
-                  border:
-                    sprintView === 'whiteboard'
-                      ? '1px solid var(--accent-border)'
-                      : '1px solid var(--border)',
-                  backgroundColor:
-                    sprintView === 'whiteboard' ? 'var(--accent-soft)' : 'var(--bg)',
-                }}
-              >
-                <Layers size={15} aria-hidden="true" />
-                <span>
-                  Live Diagram{liveNodeCount > 0 ? ` (${liveNodeCount})` : ''}
-                </span>
-              </button>
-            </div>
+                    backgroundColor: active
+                      ? 'var(--accent-soft)'
+                      : step.done
+                        ? 'var(--sage-soft)'
+                        : 'var(--bg)',
+                    color: active
+                      ? 'var(--accent)'
+                      : step.done
+                        ? 'var(--sage)'
+                        : 'var(--ink-secondary)',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 4,
+                    fontSize: 12.5,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <span>{step.label}</span>
+                  {step.done && <CheckCircle2 size={13} aria-hidden="true" />}
+                </button>
+              );
+            })}
           </div>
         </div>
 
-        {/* Main Sprint Content: Interview Chat OR Full-Width Live Whiteboard */}
-        <main className="design-sprint-shell">
-          {sprintView === 'whiteboard' ? (
-            <div
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 14,
-                paddingBottom: 24,
-                flex: 1,
-              }}
-            >
-              {latestLiveDiagramTurn?.diagram ? (
-                <>
-                  <ArchitectureDiagramView
-                    diagram={latestLiveDiagramTurn.diagram}
-                    highlightNodeIds={latestLiveDiagramTurn.newNodeIds}
-                    title={`Live Whiteboard — Your ${problem.title} Design`}
-                    caption={latestLiveDiagramTurn.diagramCaption}
-                    testId="live-whiteboard-diagram"
-                  />
-                  <div className="card-subtle" style={{ padding: 14, fontSize: 13.5 }}>
-                    <strong style={{ color: 'var(--ink)' }}>Tip:</strong> Name new
-                    services or write explicit flows like{' '}
-                    <code className="font-mono">API Gateway -&gt; Safety Classifier -&gt; Kafka -&gt; ClickHouse</code>{' '}
-                    in the answer box below and the interviewer updates this whiteboard
-                    automatically.
+        {/* Active Step Content */}
+        <main className="app-shell" style={{ maxWidth: 880 }}>
+          {/* =============================================================== */}
+          {/* STEP 1: INTERACTIVE CLARIFYING Q&A + SCOPE & MATH CHECK         */}
+          {/* =============================================================== */}
+          {studioStep === 'clarify' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+              <section
+                className="card"
+                style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                  }}
+                >
+                  <div>
+                    <span
+                      style={{
+                        fontSize: 11.5,
+                        fontWeight: 700,
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.07em',
+                        color: 'var(--accent)',
+                      }}
+                    >
+                      Step 1 • Requirements &amp; Boundaries (~4 min)
+                    </span>
+                    <h1 className="font-display" style={{ fontSize: 19, marginTop: 2 }}>
+                      Ask Before You Draw
+                    </h1>
                   </div>
-                </>
+                  <span className="badge badge-neutral font-mono">
+                    {askedClarifierIds.length}/{clarifyingQuestions.length} Asked
+                  </span>
+                </div>
+
+                <p style={{ margin: 0, fontSize: 14, color: 'var(--ink-secondary)' }}>
+                  Strong Staff+ candidates uncover real scale, latency, and safety
+                  constraints before touching the whiteboard. Tap each question to ask
+                  the interviewer:
+                </p>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  {clarifyingQuestions.map((item, idx) => {
+                    const asked = askedClarifierIds.includes(item.id);
+                    return (
+                      <div
+                        key={item.id}
+                        style={{
+                          borderRadius: 12,
+                          border: asked
+                            ? '1px solid var(--sage-border)'
+                            : '1px solid var(--border-strong)',
+                          backgroundColor: asked ? 'var(--sage-soft)' : 'var(--surface)',
+                          overflow: 'hidden',
+                        }}
+                      >
+                        <button
+                          type="button"
+                          data-testid={`clarify-question-${idx}`}
+                          onClick={() => handleToggleClarifier(item.id)}
+                          style={{
+                            width: '100%',
+                            minHeight: 50,
+                            padding: '12px 14px',
+                            border: 'none',
+                            background: 'transparent',
+                            textAlign: 'left',
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'flex-start',
+                            justifyContent: 'space-between',
+                            gap: 10,
+                          }}
+                        >
+                          <div style={{ flex: 1 }}>
+                            <div
+                              style={{
+                                fontSize: 11,
+                                fontWeight: 700,
+                                textTransform: 'uppercase',
+                                letterSpacing: '0.06em',
+                                color: asked ? 'var(--sage)' : 'var(--accent)',
+                                marginBottom: 2,
+                              }}
+                            >
+                              {item.category}
+                            </div>
+                            <div
+                              style={{
+                                fontSize: 14,
+                                fontWeight: 600,
+                                color: 'var(--ink)',
+                                lineHeight: 1.45,
+                              }}
+                            >
+                              “{item.question}”
+                            </div>
+                          </div>
+                          <span
+                            className={`badge ${asked ? 'badge-sage' : 'badge-terracotta'}`}
+                            style={{ flexShrink: 0, marginTop: 2 }}
+                          >
+                            {asked ? 'Answered' : 'Ask'}
+                          </span>
+                        </button>
+
+                        {asked && (
+                          <div
+                            data-testid={`clarify-answer-${idx}`}
+                            style={{
+                              borderTop: '1px solid var(--sage-border)',
+                              padding: '10px 14px 12px',
+                              backgroundColor: '#FFFFFF',
+                              fontSize: 13.5,
+                              lineHeight: 1.55,
+                              color: 'var(--ink)',
+                            }}
+                          >
+                            <strong style={{ color: 'var(--sage)' }}>Interviewer: </strong>
+                            <RichInlineText text={item.answer} />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+
+              {/* Scope & Capacity Sanity Check */}
+              <section
+                className="card"
+                style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+              >
+                <div>
+                  <h2 className="font-display" style={{ fontSize: 17.5 }}>
+                    Lock Your Scope &amp; Key Numbers
+                  </h2>
+                  <p style={{ margin: '4px 0 0', fontSize: 13.5, color: 'var(--ink-secondary)' }}>
+                    {problem.stages[0]?.interviewerOpening}
+                  </p>
+                </div>
+
+                {problem.stages[0]?.quickChips?.length > 0 && (
+                  <div className="scroll-strip" style={{ padding: '2px 0' }}>
+                    {problem.stages[0].quickChips.map((chip) => (
+                      <button
+                        key={chip.label}
+                        type="button"
+                        className="btn btn-secondary"
+                        onClick={() =>
+                          onUpdateProgress((prev) => ({
+                            ...prev,
+                            scopeDraft: prev.scopeDraft?.trim()
+                              ? `${prev.scopeDraft.trimEnd()}\n${chip.template}`
+                              : chip.template,
+                          }))
+                        }
+                        style={{
+                          minHeight: 44,
+                          padding: '0 12px',
+                          fontSize: 12.5,
+                          borderRadius: 999,
+                          flexShrink: 0,
+                        }}
+                      >
+                        + {chip.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <textarea
+                  className="field-textarea"
+                  data-testid="design-scope-textarea"
+                  rows={4}
+                  value={scopeDraft}
+                  onChange={(e) =>
+                    onUpdateProgress((prev) => ({
+                      ...prev,
+                      scopeDraft: e.target.value,
+                    }))
+                  }
+                  placeholder="Summarize your peak QPS, latency budget split, and fail-closed vs. fail-open policy in 2–4 lines…"
+                  aria-label="Your scope and capacity summary"
+                  style={{ width: '100%', minHeight: 120, lineHeight: 1.55 }}
+                />
+
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'space-between' }}>
+                  {speechSupported && (
+                    <button
+                      type="button"
+                      className={`btn ${listeningTarget === 'scope' ? 'btn-danger' : 'btn-secondary'}`}
+                      onClick={() =>
+                        handleToggleVoice('scope', (spoken) =>
+                          onUpdateProgress((prev) => ({
+                            ...prev,
+                            scopeDraft: prev.scopeDraft?.trim()
+                              ? `${prev.scopeDraft.trim()} ${spoken}`
+                              : spoken,
+                          })),
+                        )
+                      }
+                    >
+                      {listeningTarget === 'scope' ? (
+                        <>
+                          <MicOff size={16} aria-hidden="true" />
+                          <span>Stop Dictation</span>
+                        </>
+                      ) : (
+                        <>
+                          <Mic size={16} aria-hidden="true" />
+                          <span>Speak Answer</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    data-testid="check-scope-btn"
+                    onClick={() =>
+                      onUpdateProgress((prev) => ({
+                        ...prev,
+                        scopeChecked: true,
+                      }))
+                    }
+                    style={{ flex: '1 1 180px' }}
+                  >
+                    <Check size={16} aria-hidden="true" />
+                    <span>Check Scope &amp; Math</span>
+                  </button>
+                </div>
+
+                {scopeChecked && (
+                  <div
+                    data-testid="scope-feedback-panel"
+                    className="card-subtle"
+                    style={{
+                      padding: 16,
+                      borderColor:
+                        scopeFeedback.verdict === 'solid'
+                          ? 'var(--sage-border)'
+                          : 'var(--accent-border)',
+                      backgroundColor:
+                        scopeFeedback.verdict === 'solid'
+                          ? 'var(--sage-soft)'
+                          : 'var(--accent-soft)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 12,
+                    }}
+                  >
+                    <div style={{ fontWeight: 700, fontSize: 15, color: 'var(--ink)' }}>
+                      {scopeFeedback.headline}
+                    </div>
+
+                    {scopeFeedback.hitConcepts.length > 0 && (
+                      <div style={{ fontSize: 13.5, color: 'var(--sage)', fontWeight: 600 }}>
+                        ✓ Nailed: {scopeFeedback.hitConcepts.join(' • ')}
+                      </div>
+                    )}
+
+                    {scopeFeedback.missingProbes.length > 0 && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        <div style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent)' }}>
+                          Interviewer Would Ask Next
+                        </div>
+                        {scopeFeedback.missingProbes.map((mp, idx) => (
+                          <div
+                            key={idx}
+                            style={{
+                              padding: '8px 12px',
+                              borderRadius: 10,
+                              backgroundColor: '#FFFFFF',
+                              border: '1px solid var(--border)',
+                              fontSize: 13.5,
+                              color: 'var(--ink)',
+                            }}
+                          >
+                            <strong>{mp.concept}:</strong> {mp.probe}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    <div>
+                      <div style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', color: 'var(--ink-muted)', marginBottom: 4 }}>
+                        Reference Math Check
+                      </div>
+                      <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13.5, color: 'var(--ink-secondary)', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        {scopeFeedback.mathAnchor.map((m, idx) => (
+                          <li key={idx}>
+                            <RichInlineText text={m} />
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-lg btn-full"
+                      data-testid="goto-whiteboard-btn"
+                      onClick={() => handleSetStudioStep('whiteboard')}
+                    >
+                      <span>Next: Build Your Architecture Whiteboard</span>
+                      <ArrowRight size={17} aria-hidden="true" />
+                    </button>
+                  </div>
+                )}
+              </section>
+            </div>
+          )}
+
+          {/* =============================================================== */}
+          {/* STEP 2: TAP-TO-BUILD LIVE WHITEBOARD + DIAGRAM CRITIQUE         */}
+          {/* =============================================================== */}
+          {studioStep === 'whiteboard' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+              {/* Always-Visible Live Whiteboard Canvas */}
+              {liveWhiteboard.nodes.length > 0 ? (
+                <ArchitectureDiagramView
+                  diagram={liveWhiteboard}
+                  title={`Your Live Whiteboard (${liveWhiteboard.nodes.length} components, ${liveWhiteboard.edges.length} links)`}
+                  caption="Tap components below to add/remove boxes — arrows auto-wire across tiers."
+                  testId="live-whiteboard-diagram"
+                />
               ) : (
                 <section
                   data-testid="live-whiteboard-empty"
                   className="card"
-                  style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+                  style={{
+                    borderStyle: 'dashed',
+                    borderColor: 'var(--accent-border)',
+                    backgroundColor: 'var(--surface-tint)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                    textAlign: 'center',
+                    padding: 22,
+                  }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <Layers size={18} color="var(--accent)" aria-hidden="true" />
-                    <h2 className="font-display" style={{ fontSize: 17.5 }}>
-                      Interviewer Whiteboard Ready
-                    </h2>
+                  <div style={{ display: 'inline-flex', justifyContent: 'center', color: 'var(--accent)' }}>
+                    <Layers size={22} aria-hidden="true" />
                   </div>
-                  <p style={{ margin: 0, fontSize: 14, color: 'var(--ink-secondary)' }}>
-                    As soon as you mention architecture components in your reply (for
-                    example: <strong>API Gateway</strong>, <strong>Rate Limiter</strong>,{' '}
-                    <strong>Safety Classifier</strong>, <strong>Redis</strong>,{' '}
-                    <strong>Kafka</strong>, or <strong>ClickHouse</strong>), or write a
-                    flow like <code className="font-mono">Gateway -&gt; Classifier -&gt; Redis</code>,
-                    the interviewer will draw how your components fit together right here
-                    and inside the chat.
+                  <h2 className="font-display" style={{ fontSize: 17.5 }}>
+                    Your Architecture Whiteboard
+                  </h2>
+                  <p style={{ margin: 0, fontSize: 13.5, color: 'var(--ink-secondary)' }}>
+                    Tap building blocks below to place them on your diagram — Watch out: 3
+                    blocks are common production traps!
                   </p>
                 </section>
               )}
-            </div>
-          ) : (
-            <div
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 14,
-                paddingBottom: 24,
-                flex: 1,
-              }}
-            >
-              {progress.transcript.map((turn) => {
-                const isInterviewer = turn.role === 'interviewer';
-                const hasDiagram = Boolean(
-                  isInterviewer && turn.diagram && turn.diagram.nodes.length > 0,
-                );
 
-                return (
+              {/* Curated Tap-to-Add Component Palette */}
+              <section
+                data-testid="component-palette"
+                className="card"
+                style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                  }}
+                >
+                  <div>
+                    <span
+                      style={{
+                        fontSize: 11.5,
+                        fontWeight: 700,
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.07em',
+                        color: 'var(--accent)',
+                      }}
+                    >
+                      Step 2 • High-Level Architecture (~10 min)
+                    </span>
+                    <h2 className="font-display" style={{ fontSize: 18, marginTop: 2 }}>
+                      Tap Components to Build Your Diagram
+                    </h2>
+                  </div>
+                  <span className="badge badge-neutral font-mono">
+                    {selectedPaletteIds.length} placed
+                  </span>
+                </div>
+
+                {TIER_ORDER.map((tier) => {
+                  const items = palette.filter((p) => p.tier === tier);
+                  if (items.length === 0) return null;
+                  return (
+                    <div key={tier} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <div
+                        style={{
+                          fontSize: 11.5,
+                          fontWeight: 700,
+                          textTransform: 'uppercase',
+                          letterSpacing: '0.07em',
+                          color: 'var(--ink-muted)',
+                        }}
+                      >
+                        {TIER_GROUP_LABELS[tier]}
+                      </div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                        {items.map((comp) => {
+                          const selected = selectedPaletteIds.includes(comp.id);
+                          return (
+                            <button
+                              key={comp.id}
+                              type="button"
+                              data-testid={`palette-btn-${comp.id}`}
+                              aria-pressed={selected}
+                              onClick={() => handleTogglePaletteComponent(comp.id)}
+                              style={{
+                                minHeight: 44,
+                                maxWidth: '100%',
+                                padding: '8px 12px',
+                                borderRadius: 12,
+                                border: selected
+                                  ? '1.5px solid var(--accent)'
+                                  : '1px solid var(--border-strong)',
+                                backgroundColor: selected
+                                  ? 'var(--accent-soft)'
+                                  : 'var(--surface)',
+                                color: selected ? 'var(--accent)' : 'var(--ink)',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                fontSize: 13,
+                                fontWeight: 600,
+                                textAlign: 'left',
+                                cursor: 'pointer',
+                                lineHeight: 1.3,
+                              }}
+                            >
+                              {selected ? (
+                                <Check size={14} aria-hidden="true" style={{ flexShrink: 0 }} />
+                              ) : (
+                                <Plus size={14} aria-hidden="true" style={{ flexShrink: 0 }} />
+                              )}
+                              <span>{comp.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </section>
+
+              {/* Explain Wiring / Custom Flows + Check My Architecture */}
+              <section
+                className="card"
+                style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+              >
+                <div>
+                  <h2 className="font-display" style={{ fontSize: 17 }}>
+                    Explain Your Request Flow &amp; Python APIs
+                  </h2>
+                  <p style={{ margin: '4px 0 0', fontSize: 13.5, color: 'var(--ink-secondary)' }}>
+                    Walk through how a request travels through your boxes (tip: typing{' '}
+                    <code className="font-mono">A -&gt; B -&gt; C</code> also draws custom
+                    boxes &amp; arrows on your whiteboard).
+                  </p>
+                </div>
+
+                <textarea
+                  className="field-textarea"
+                  data-testid="design-flow-textarea"
+                  rows={flowExpanded ? 9 : 4}
+                  value={customFlowNotes}
+                  onChange={(e) =>
+                    onUpdateProgress((prev) => ({
+                      ...prev,
+                      customFlowNotes: e.target.value,
+                    }))
+                  }
+                  placeholder="Describe your request path, Python @dataclass contracts, and why each component is there…"
+                  aria-label="Explain your architecture request flow"
+                  style={{
+                    width: '100%',
+                    minHeight: flowExpanded ? 240 : 116,
+                    lineHeight: 1.55,
+                  }}
+                />
+
+                <div
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      data-testid="toggle-expand-composer"
+                      onClick={() => setFlowExpanded((p) => !p)}
+                      style={{ padding: '0 12px', fontSize: 13 }}
+                    >
+                      {flowExpanded ? (
+                        <>
+                          <Minimize2 size={15} aria-hidden="true" />
+                          <span>Compact</span>
+                        </>
+                      ) : (
+                        <>
+                          <Maximize2 size={15} aria-hidden="true" />
+                          <span>Expand Box</span>
+                        </>
+                      )}
+                    </button>
+
+                    {speechSupported && (
+                      <button
+                        type="button"
+                        className={`btn ${listeningTarget === 'flow' ? 'btn-danger' : 'btn-secondary'}`}
+                        onClick={() =>
+                          handleToggleVoice('flow', (spoken) =>
+                            onUpdateProgress((prev) => ({
+                              ...prev,
+                              customFlowNotes: prev.customFlowNotes?.trim()
+                                ? `${prev.customFlowNotes.trim()} ${spoken}`
+                                : spoken,
+                            })),
+                          )
+                        }
+                        aria-label={listeningTarget === 'flow' ? 'Stop voice dictation' : 'Start voice dictation'}
+                        style={{ padding: 0, width: 44, minWidth: 44 }}
+                      >
+                        {listeningTarget === 'flow' ? <MicOff size={17} /> : <Mic size={17} />}
+                      </button>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    data-testid="check-architecture-btn"
+                    onClick={() =>
+                      onUpdateProgress((prev) => ({
+                        ...prev,
+                        architectureChecked: true,
+                      }))
+                    }
+                    style={{ flex: '1 1 180px' }}
+                  >
+                    <Check size={16} aria-hidden="true" />
+                    <span>Check My Architecture</span>
+                  </button>
+                </div>
+
+                {/* Live Interviewer Critique of Your Actual Diagram */}
+                {architectureChecked && (
                   <div
-                    key={turn.id}
-                    className={`chat-bubble ${
-                      isInterviewer
-                        ? 'chat-bubble-interviewer'
-                        : 'chat-bubble-candidate'
-                    } ${hasDiagram ? 'chat-bubble-with-diagram' : ''}`}
+                    data-testid="architecture-critique-panel"
+                    className="card-subtle"
+                    style={{
+                      padding: 16,
+                      borderColor:
+                        architectureCritique.distractorWarnings.length > 0
+                          ? 'var(--coral-border)'
+                          : architectureCritique.coveragePct >= 75 &&
+                              architectureCritique.missingTierWarnings.length === 0
+                            ? 'var(--sage-border)'
+                            : 'var(--accent-border)',
+                      backgroundColor:
+                        architectureCritique.coveragePct >= 75 &&
+                        architectureCritique.distractorWarnings.length === 0 &&
+                        architectureCritique.missingTierWarnings.length === 0
+                          ? 'var(--sage-soft)'
+                          : 'var(--accent-soft)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 12,
+                    }}
                   >
                     <div
                       style={{
@@ -834,185 +1406,453 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                         alignItems: 'center',
                         justifyContent: 'space-between',
                         gap: 8,
-                        marginBottom: 6,
-                        fontSize: 11.5,
-                        fontWeight: 700,
-                        color: isInterviewer ? 'var(--accent)' : 'var(--ink-muted)',
                       }}
                     >
-                      <span>
-                        {isInterviewer ? 'Interviewer (Staff+ Safeguards)' : 'You (Candidate)'}
+                      <strong style={{ fontSize: 15, color: 'var(--ink)' }}>
+                        {architectureCritique.headline}
+                      </strong>
+                      <span className="badge badge-neutral font-mono">
+                        {architectureCritique.coveragePct}% core blocks
                       </span>
-                      {isInterviewer && turn.source && (
-                        <span
-                          className="badge badge-neutral"
-                          style={{ padding: '2px 8px', fontSize: 10.5 }}
-                        >
-                          {turn.source === 'gemini' ? 'Live Gemini' : 'Curated Staff+'}
-                        </span>
-                      )}
                     </div>
 
-                    <div>{turn.text}</div>
-
-                    {hasDiagram && turn.diagram && (
-                      <div style={{ marginTop: 12 }}>
-                        <ArchitectureDiagramView
-                          diagram={turn.diagram}
-                          highlightNodeIds={turn.newNodeIds}
-                          compact
-                          testId="interviewer-live-diagram"
-                          title="Interviewer Whiteboard — How Your Components Fit"
-                          caption={turn.diagramCaption}
-                        />
+                    {architectureCritique.matchedLabels.length > 0 && (
+                      <div style={{ fontSize: 13.5, color: 'var(--sage)', fontWeight: 600 }}>
+                        ✓ Strong components: {architectureCritique.matchedLabels.join(', ')}
                       </div>
                     )}
+
+                    {architectureCritique.distractorWarnings.length > 0 && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        {architectureCritique.distractorWarnings.map((w) => (
+                          <div
+                            key={w.label}
+                            style={{
+                              padding: '10px 12px',
+                              borderRadius: 10,
+                              backgroundColor: 'var(--coral-soft)',
+                              border: '1px solid var(--coral-border)',
+                              fontSize: 13.5,
+                              color: 'var(--ink)',
+                              display: 'flex',
+                              gap: 8,
+                              alignItems: 'flex-start',
+                            }}
+                          >
+                            <AlertTriangle
+                              size={16}
+                              color="var(--coral)"
+                              aria-hidden="true"
+                              style={{ flexShrink: 0, marginTop: 2 }}
+                            />
+                            <div>
+                              <strong style={{ color: 'var(--coral)' }}>
+                                Bottleneck trap ({w.label}):
+                              </strong>{' '}
+                              {w.reason}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {architectureCritique.missingTierWarnings.length > 0 && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        {architectureCritique.missingTierWarnings.map((msg, idx) => (
+                          <div
+                            key={idx}
+                            style={{
+                              padding: '9px 12px',
+                              borderRadius: 10,
+                              backgroundColor: '#FFFFFF',
+                              border: '1px solid var(--border)',
+                              fontSize: 13.5,
+                            }}
+                          >
+                            <Lightbulb
+                              size={14}
+                              color="var(--accent)"
+                              aria-hidden="true"
+                              style={{ verticalAlign: 'middle', marginRight: 6 }}
+                            />
+                            {msg}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {architectureCritique.coachingNudges.length > 0 && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        <div style={{ fontSize: 11.5, fontWeight: 700, textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
+                          Interviewer Probes On Your Diagram
+                        </div>
+                        {architectureCritique.coachingNudges.map((nudge, idx) => (
+                          <div key={idx} style={{ fontSize: 13.5, color: 'var(--ink-secondary)' }}>
+                            • {nudge}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {settings.geminiApiKey.trim() && (
+                      <div>
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          onClick={() => void handleAskGeminiDiagramCritique()}
+                          disabled={isAskingDiagramGemini}
+                        >
+                          {isAskingDiagramGemini ? (
+                            <>
+                              <Loader2
+                                size={15}
+                                aria-hidden="true"
+                                style={{ animation: 'spin 1s linear infinite' }}
+                              />
+                              <span>Gemini reviewing diagram…</span>
+                            </>
+                          ) : (
+                            <>
+                              <Sparkles size={15} aria-hidden="true" />
+                              <span>Ask Gemini to Critique My Diagram</span>
+                            </>
+                          )}
+                        </button>
+                        {diagramGeminiNote && (
+                          <div
+                            style={{
+                              marginTop: 10,
+                              padding: 12,
+                              borderRadius: 10,
+                              backgroundColor: '#FFFFFF',
+                              border: '1px solid var(--border)',
+                              whiteSpace: 'pre-wrap',
+                              fontSize: 13.5,
+                              lineHeight: 1.6,
+                            }}
+                          >
+                            {diagramGeminiNote}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-lg btn-full"
+                      data-testid="goto-deep-dive-btn"
+                      onClick={() => handleSetStudioStep('deep_dive')}
+                    >
+                      <span>Next: Stress-Test &amp; Trade-Off Deep Dives</span>
+                      <ArrowRight size={17} aria-hidden="true" />
+                    </button>
                   </div>
+                )}
+              </section>
+            </div>
+          )}
+
+          {/* =============================================================== */}
+          {/* STEP 3: ANTHROPIC STAFF+ FAILURE MODES & CONSTRAINT PIVOTS      */}
+          {/* =============================================================== */}
+          {studioStep === 'deep_dive' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+              <section className="card-subtle" style={{ padding: '14px 16px' }}>
+                <div
+                  style={{
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.07em',
+                    color: 'var(--accent)',
+                    marginBottom: 4,
+                  }}
+                >
+                  Step 3 • Anthropic Staff+ Deep Dives (~10 min)
+                </div>
+                <p style={{ margin: 0, fontSize: 14, color: 'var(--ink-secondary)' }}>
+                  Staff+ interviews are won on trade-off reasoning under pressure. For
+                  each probe, pick your strategy and defend the downside using:{' '}
+                  <strong>Choice → Why → Downside → Mitigation</strong>.
+                </p>
+              </section>
+
+              {staffProbes.map((probe, pIdx) => {
+                const selectedOptId = probeChoices[probe.id];
+                const defenseText = probeAnswers[probe.id] ?? '';
+                const isChecked = Boolean(probeChecked[probe.id]);
+                const feedback = evaluateProbeDefense(probe, selectedOptId, defenseText);
+
+                return (
+                  <section
+                    key={probe.id}
+                    className="card"
+                    style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
+                  >
+                    <div>
+                      <span className="badge badge-terracotta badge-wrap">
+                        {pIdx === 1 ? (
+                          <Flame size={13} aria-hidden="true" style={{ flexShrink: 0 }} />
+                        ) : (
+                          <ShieldAlert size={13} aria-hidden="true" style={{ flexShrink: 0 }} />
+                        )}
+                        <span>{probe.badge}</span>
+                      </span>
+                      <h2 className="font-display" style={{ fontSize: 18, marginTop: 8 }}>
+                        {probe.title}
+                      </h2>
+                    </div>
+
+                    <div
+                      style={{
+                        padding: '12px 14px',
+                        borderRadius: 12,
+                        backgroundColor: pIdx === 1 ? 'var(--amber-soft)' : 'var(--surface-tint)',
+                        border:
+                          pIdx === 1
+                            ? '1px solid rgba(168, 107, 20, 0.25)'
+                            : '1px solid var(--border)',
+                        fontSize: 14,
+                        lineHeight: 1.55,
+                      }}
+                    >
+                      <strong>{pIdx === 1 ? 'Constraint Pivot: ' : 'Scenario: '}</strong>
+                      <RichInlineText text={probe.scenario} />
+                    </div>
+
+                    <p style={{ margin: 0, fontSize: 14.5, fontWeight: 600, color: 'var(--ink)' }}>
+                      <HelpCircle
+                        size={15}
+                        color="var(--accent)"
+                        aria-hidden="true"
+                        style={{ verticalAlign: 'middle', marginRight: 6 }}
+                      />
+                      {probe.prompt}
+                    </p>
+
+                    {/* 3 Strategy Option Cards */}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      {probe.options.map((opt, oIdx) => {
+                        const chosen = selectedOptId === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            data-testid={`probe-${pIdx}-opt-${oIdx}`}
+                            data-strong={opt.isStrong ? 'true' : 'false'}
+                            aria-pressed={chosen}
+                            onClick={() =>
+                              onUpdateProgress((prev) => ({
+                                ...prev,
+                                probeChoices: {
+                                  ...(prev.probeChoices ?? {}),
+                                  [probe.id]: opt.id,
+                                },
+                              }))
+                            }
+                            style={{
+                              width: '100%',
+                              minHeight: 52,
+                              padding: '12px 14px',
+                              borderRadius: 12,
+                              textAlign: 'left',
+                              cursor: 'pointer',
+                              border: chosen
+                                ? '1.5px solid var(--accent)'
+                                : '1px solid var(--border-strong)',
+                              backgroundColor: chosen
+                                ? 'var(--accent-soft)'
+                                : 'var(--surface)',
+                              fontSize: 13.5,
+                              lineHeight: 1.5,
+                              color: 'var(--ink)',
+                              fontWeight: chosen ? 600 : 500,
+                            }}
+                          >
+                            <RichInlineText text={opt.label} />
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Spacious Trade-Off Defense Box */}
+                    <div>
+                      <label
+                        htmlFor={`probe-defense-${probe.id}`}
+                        style={{
+                          display: 'block',
+                          fontSize: 12.5,
+                          fontWeight: 700,
+                          color: 'var(--ink-secondary)',
+                          marginBottom: 6,
+                        }}
+                      >
+                        Defend Your Choice &amp; Downside Mitigation (2–3 lines)
+                      </label>
+                      <textarea
+                        id={`probe-defense-${probe.id}`}
+                        data-testid={`probe-defense-${pIdx}`}
+                        className="field-textarea"
+                        rows={4}
+                        value={defenseText}
+                        onChange={(e) =>
+                          onUpdateProgress((prev) => ({
+                            ...prev,
+                            probeAnswers: {
+                              ...(prev.probeAnswers ?? {}),
+                              [probe.id]: e.target.value,
+                            },
+                          }))
+                        }
+                        placeholder="Given constraint X, I choose Y because… The downside is Z, which we mitigate via…"
+                        style={{ width: '100%', minHeight: 112, lineHeight: 1.55 }}
+                      />
+                    </div>
+
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+                      {speechSupported && (
+                        <button
+                          type="button"
+                          className={`btn ${listeningTarget === probe.id ? 'btn-danger' : 'btn-secondary'}`}
+                          onClick={() =>
+                            handleToggleVoice(probe.id, (spoken) =>
+                              onUpdateProgress((prev) => ({
+                                ...prev,
+                                probeAnswers: {
+                                  ...(prev.probeAnswers ?? {}),
+                                  [probe.id]: prev.probeAnswers?.[probe.id]?.trim()
+                                    ? `${prev.probeAnswers[probe.id].trim()} ${spoken}`
+                                    : spoken,
+                                },
+                              })),
+                            )
+                          }
+                        >
+                          {listeningTarget === probe.id ? (
+                            <>
+                              <MicOff size={15} aria-hidden="true" />
+                              <span>Stop</span>
+                            </>
+                          ) : (
+                            <>
+                              <Mic size={15} aria-hidden="true" />
+                              <span>Speak Defense</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        data-testid={`check-probe-${pIdx}`}
+                        onClick={() =>
+                          onUpdateProgress((prev) => ({
+                            ...prev,
+                            probeChecked: {
+                              ...(prev.probeChecked ?? {}),
+                              [probe.id]: true,
+                            },
+                          }))
+                        }
+                        style={{ flex: '1 1 180px' }}
+                      >
+                        <Check size={16} aria-hidden="true" />
+                        <span>Check Defense</span>
+                      </button>
+                    </div>
+
+                    {isChecked && (
+                      <div
+                        data-testid={`probe-feedback-${pIdx}`}
+                        className="card-subtle"
+                        style={{
+                          padding: 15,
+                          borderColor:
+                            feedback.verdict === 'strong'
+                              ? 'var(--sage-border)'
+                              : 'var(--accent-border)',
+                          backgroundColor:
+                            feedback.verdict === 'strong'
+                              ? 'var(--sage-soft)'
+                              : 'var(--accent-soft)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 10,
+                        }}
+                      >
+                        <div style={{ fontWeight: 700, fontSize: 14.5, color: 'var(--ink)' }}>
+                          {feedback.headline}
+                        </div>
+                        <p style={{ margin: 0, fontSize: 13.5, color: 'var(--ink-secondary)' }}>
+                          {feedback.choiceFeedback}
+                        </p>
+                        {feedback.defenseHighlights.map((h, hIdx) => (
+                          <div key={hIdx} style={{ fontSize: 13.5, color: 'var(--sage)', fontWeight: 600 }}>
+                            ✓ {h}
+                          </div>
+                        ))}
+                        <div
+                          style={{
+                            padding: '10px 12px',
+                            borderRadius: 10,
+                            backgroundColor: '#FFFFFF',
+                            border: '1px solid var(--border)',
+                            fontSize: 13.5,
+                            lineHeight: 1.55,
+                          }}
+                        >
+                          <strong style={{ color: 'var(--accent)' }}>Staff+ Benchmark: </strong>
+                          <RichInlineText text={feedback.staffTakeaway} />
+                        </div>
+                      </div>
+                    )}
+                  </section>
                 );
               })}
 
-              {isSending && (
-                <div
-                  className="chat-bubble chat-bubble-interviewer"
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}
-                >
-                  <Loader2
-                    size={15}
-                    color="var(--accent)"
-                    aria-hidden="true"
-                    style={{ animation: 'spin 1s linear infinite' }}
-                  />
-                  <span style={{ fontSize: 13.5, color: 'var(--ink-secondary)' }}>
-                    Interviewer is updating the whiteboard & weighing trade-offs…
-                  </span>
+              {/* Finish & Compare Step-by-Step Reference Architecture */}
+              <section
+                className="card"
+                style={{
+                  borderColor: 'var(--accent-border)',
+                  backgroundColor: 'var(--accent-soft)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 12,
+                }}
+              >
+                <div>
+                  <h2 className="font-display" style={{ fontSize: 18 }}>
+                    Ready for the Step-by-Step Staff+ Debrief?
+                  </h2>
+                  <p style={{ margin: '4px 0 0', fontSize: 14, color: 'var(--ink-secondary)' }}>
+                    Walk through the Reference Architecture layer-by-layer, diff your
+                    whiteboard components, and inspect the Python 3 data contracts.
+                  </p>
                 </div>
-              )}
-
-              <div ref={transcriptEndRef} />
+                <button
+                  type="button"
+                  className="btn btn-primary btn-lg btn-full"
+                  data-testid="finish-design-studio-btn"
+                  onClick={handleFinishSprint}
+                >
+                  <span>Finish &amp; See Step-by-Step Solution</span>
+                  <ArrowRight size={17} aria-hidden="true" />
+                </button>
+              </section>
             </div>
           )}
         </main>
-
-        {/* Generous Full-Width Expandable Composer */}
-        <div className="design-composer-wrap">
-          <div className="design-composer-inner">
-            {/* Stage Quick Chips (hidden when expanded so writing area gets max room) */}
-            {!composerExpanded && currentStage.quickChips.length > 0 && (
-              <div className="scroll-strip" style={{ padding: '2px 0' }}>
-                {currentStage.quickChips.map((chip) => (
-                  <button
-                    key={chip.label}
-                    type="button"
-                    className="btn btn-secondary"
-                    onClick={() => handleInsertChip(chip.template)}
-                    style={{
-                      minHeight: 44,
-                      padding: '0 13px',
-                      fontSize: 12.5,
-                      borderRadius: 999,
-                      flexShrink: 0,
-                    }}
-                  >
-                    {chip.label}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {/* Full-Width Spacious Answer Textarea */}
-            <textarea
-              ref={textareaRef}
-              className="field-textarea"
-              data-testid="design-answer-textarea"
-              rows={composerExpanded ? 9 : 4}
-              value={replyDraft}
-              onChange={(e) => setReplyDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                  e.preventDefault();
-                  void handleSendReply();
-                }
-              }}
-              placeholder={`Write your ${currentStage.label.toLowerCase()} answer… Name components or flows (e.g., API Gateway -> Rate Limiter -> Redis -> Safety Classifier) and the interviewer will sketch your diagram live.`}
-              aria-label="Your system design interview response"
-              style={{
-                width: '100%',
-                minHeight: composerExpanded ? 240 : 120,
-                maxHeight: composerExpanded ? '50dvh' : 240,
-                padding: '12px 14px',
-                lineHeight: 1.55,
-              }}
-            />
-
-            {/* Clean Action Row Below Full-Width Textarea */}
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 8,
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  data-testid="toggle-expand-composer"
-                  onClick={() => {
-                    setComposerExpanded((prev) => !prev);
-                    textareaRef.current?.focus();
-                  }}
-                  aria-label={composerExpanded ? 'Shrink answer box' : 'Expand answer box'}
-                  style={{ minHeight: 44, padding: '0 12px', fontSize: 13 }}
-                >
-                  {composerExpanded ? (
-                    <>
-                      <Minimize2 size={15} aria-hidden="true" />
-                      <span>Compact</span>
-                    </>
-                  ) : (
-                    <>
-                      <Maximize2 size={15} aria-hidden="true" />
-                      <span>Expand Box</span>
-                    </>
-                  )}
-                </button>
-
-                {speechSupported && (
-                  <button
-                    type="button"
-                    className={`btn ${isListening ? 'btn-danger' : 'btn-secondary'}`}
-                    onClick={handleToggleVoice}
-                    aria-label={isListening ? 'Stop voice dictation' : 'Start voice dictation'}
-                    style={{ padding: 0, width: 44, minWidth: 44, height: 44, flexShrink: 0 }}
-                  >
-                    {isListening ? <MicOff size={17} /> : <Mic size={17} />}
-                  </button>
-                )}
-              </div>
-
-              <button
-                type="button"
-                className="btn btn-primary"
-                data-testid="send-design-reply"
-                disabled={!replyDraft.trim() || isSending}
-                onClick={() => void handleSendReply()}
-                style={{ minHeight: 44, padding: '0 18px', flexShrink: 0 }}
-              >
-                <Send size={16} aria-hidden="true" />
-                <span>Send Reply</span>
-              </button>
-            </div>
-          </div>
-        </div>
       </div>
     );
   }
 
   // =========================================================================
-  // PHASE 3: PERFECT ANSWER + RUBRIC SCORECARD + 2 SIMILAR DESIGN DRILLS
+  // PHASE 3: STEP-BY-STEP REFERENCE WALKTHROUGH + DIFF + PYTHON APIs + DRILLS
   // =========================================================================
-  const autoRubric = evaluateRubricFromTranscript(problem, progress.transcript);
+  const fullTranscript = buildStudioTranscript(problem, progress);
+  const autoRubric = evaluateRubricFromTranscript(problem, fullTranscript);
   const checkedSet = new Set(progress.checkedRubricIds);
   const hitCount = problem.rubric.filter((item) => checkedSet.has(item.id)).length;
 
@@ -1053,7 +1893,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
               }
               style={{ fontSize: 13, padding: '0 12px' }}
             >
-              Back to Chat
+              Edit Studio
             </button>
           </div>
         </div>
@@ -1073,7 +1913,80 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
             </h1>
           </div>
 
-          {/* 1. Staff+ Rubric Scorecard */}
+          {/* 1. ByteByteGo-Style Step-by-Step Reference Architecture Walkthrough */}
+          <ProgressiveArchitectureView
+            steps={progressiveSteps}
+            problemTitle={problem.title}
+          />
+
+          {/* 2. Your Whiteboard vs. Reference Component Diff */}
+          {liveWhiteboard.nodes.length > 0 && (
+            <section
+              data-testid="whiteboard-diff-card"
+              className="card"
+              style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                }}
+              >
+                <h2 className="font-display" style={{ fontSize: 18 }}>
+                  Your Whiteboard vs. Reference
+                </h2>
+                <span className="badge badge-sage font-mono">
+                  {whiteboardDiff.coveragePct}% Core Match
+                </span>
+              </div>
+
+              <ArchitectureDiagramView
+                diagram={liveWhiteboard}
+                title="Your Built Whiteboard"
+                testId="candidate-final-whiteboard"
+              />
+
+              {whiteboardDiff.nailed.length > 0 && (
+                <div>
+                  <div style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', color: 'var(--sage)', marginBottom: 6 }}>
+                    Components You Nailed ({whiteboardDiff.nailed.length})
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {whiteboardDiff.nailed.map((n) => (
+                      <span key={n.id} className="badge badge-sage badge-wrap">
+                        ✓ {n.label}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {whiteboardDiff.missed.length > 0 && (
+                <div>
+                  <div style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent)', marginBottom: 6 }}>
+                    Components to Add Next Time ({whiteboardDiff.missed.length})
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {whiteboardDiff.missed.map((n) => (
+                      <div
+                        key={n.id}
+                        className="card-subtle"
+                        style={{ padding: '9px 12px', fontSize: 13.5 }}
+                      >
+                        <strong>{n.label}</strong>
+                        {n.sub ? ` — ${n.sub}` : ''} ({n.tier})
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* 3. Staff+ Rubric Scorecard */}
           <section
             className="card"
             data-testid="design-rubric"
@@ -1093,7 +2006,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                   Staff+ Rubric Scorecard
                 </h2>
                 <p style={{ margin: '2px 0 0', fontSize: 13, color: 'var(--ink-muted)' }}>
-                  Auto-scored from your transcript ({autoRubric.score}/{autoRubric.total} detected) — tap any row to self-adjust.
+                  Auto-scored from your Studio answers ({autoRubric.score}/{autoRubric.total} detected) — tap any row to self-adjust.
                 </p>
               </div>
               <span className="badge badge-sage font-mono" style={{ fontSize: 13 }}>
@@ -1146,31 +2059,15 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
             </div>
           </section>
 
-          {/* 2A. Candidate's Live Whiteboard (if components were sketched during interview) */}
-          {latestLiveDiagramTurn?.diagram && (
-            <ArchitectureDiagramView
-              diagram={latestLiveDiagramTurn.diagram}
-              title="Your Live Whiteboard (Sketched During Interview)"
-              caption="Compare how your proposed components connect against the Staff+ reference below."
-              testId="candidate-final-whiteboard"
-            />
-          )}
-
-          {/* 2B. Reference Architecture Flow Diagram */}
-          <ArchitectureDiagramView
-            diagram={problem.perfectAnswer.architecture}
-            title={`Reference Architecture — ${problem.title}`}
-          />
-
-          {/* 3. Alex Xu Vol. 2 4-Step Perfect Answer */}
+          {/* 4. Alex Xu Vol. 2 4-Step Perfect Answer & Python 3 Contracts */}
           <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
             <h2 className="font-display" style={{ fontSize: 19 }}>
-              Alex Xu Vol. 2 — 4-Step Perfect Answer
+              Alex Xu Vol. 2 — 4-Step Reference Notes &amp; Python APIs
             </h2>
 
             <div>
               <h3 style={{ fontSize: 13, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--accent)', marginBottom: 8 }}>
-                Step 1 • Scope & Back-of-the-Envelope Math
+                Step 1 • Scope &amp; Back-of-the-Envelope Math
               </h3>
               <ul style={{ margin: 0, paddingLeft: 20, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 14.5 }}>
                 {problem.perfectAnswer.step1ScopeAndMath.map((line, i) => (
@@ -1183,7 +2080,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
 
             <div>
               <h3 style={{ fontSize: 13, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--accent)', marginBottom: 8 }}>
-                Step 2 • High-Level Architecture & Python 3 APIs / Schema
+                Step 2 • High-Level Summary &amp; Python 3 APIs / Schema
               </h3>
               <p style={{ margin: '0 0 12px', fontSize: 14.5, lineHeight: 1.65 }}>
                 <RichInlineText text={problem.perfectAnswer.step2HighLevelSummary} />
@@ -1247,7 +2144,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
             </div>
           </section>
 
-          {/* 4. AI Design Critique Box */}
+          {/* 5. AI Design Critique Box (Google Gemini BYOK + Zero-Key Copy Prompt) */}
           <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <Sparkles size={17} color="var(--accent)" aria-hidden="true" />
@@ -1325,7 +2222,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
             )}
           </section>
 
-          {/* 5. Reinforce This Pattern: 2 Similar Design Drills */}
+          {/* 6. Reinforce This Pattern: 2 Similar Design Drills */}
           <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             <div>
               <span
@@ -1475,7 +2372,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                       </div>
                       <p style={{ margin: 0, fontSize: 14 }}>{drill.perfectAnswer.summary}</p>
                       <div>
-                        <strong style={{ fontSize: 13 }}>QPS & Capacity Math:</strong>
+                        <strong style={{ fontSize: 13 }}>QPS &amp; Capacity Math:</strong>
                         <ul style={{ margin: '4px 0 0', paddingLeft: 18, fontSize: 13.5 }}>
                           {drill.perfectAnswer.qpsMath.map((m, mIdx) => (
                             <li key={mIdx}>{m}</li>

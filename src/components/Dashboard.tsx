@@ -471,7 +471,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   >
                     <span className="badge badge-neutral">
                       <MessageSquare size={13} aria-hidden="true" />
-                      <span>System Design • 30 min • Conversational</span>
+                      <span>System Design • 30 min • Guided Studio</span>
                     </span>
                     {isDesignDone && (
                       <span className="badge badge-sage">
@@ -490,7 +490,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                     <span className="badge badge-neutral">
-                      Alex Xu 4-Step Interview
+                      Clarify → Whiteboard → Trade-Offs
                     </span>
                   </div>
                 </div>
@@ -502,9 +502,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   onClick={() => onOpenDesign(activeSummary.day)}
                 >
                   <span>
-                    {isDesignDone
-                      ? 'Review Design Session'
-                      : `Start Day ${activeSummary.day} Design`}
+                    {todayDesign?.phase === 'sprint'
+                      ? `Resume Day ${activeSummary.day} Design`
+                      : isDesignDone
+                        ? 'Review Design Session'
+                        : `Start Day ${activeSummary.day} Design`}
                   </span>
                   <ArrowRight size={17} aria-hidden="true" />
                 </button>

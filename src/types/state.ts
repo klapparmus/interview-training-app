@@ -58,6 +58,8 @@ export interface DrillCodingProgress {
   completed: boolean;
 }
 
+export type DesignStudioStep = 'clarify' | 'whiteboard' | 'deep_dive';
+
 export interface DesignProgress {
   phase: SessionPhase;
   timer: WallClockTimer;
@@ -66,6 +68,16 @@ export interface DesignProgress {
   checkedRubricIds: string[];
   aiCritique?: string;
   completedAtMs?: number;
+  studioStep?: DesignStudioStep;
+  askedClarifierIds?: string[];
+  scopeDraft?: string;
+  scopeChecked?: boolean;
+  selectedPaletteIds?: string[];
+  customFlowNotes?: string;
+  architectureChecked?: boolean;
+  probeAnswers?: Record<string, string>;
+  probeChoices?: Record<string, string>;
+  probeChecked?: Record<string, boolean>;
 }
 
 export interface DrillDesignProgress {

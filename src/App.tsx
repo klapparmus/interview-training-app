@@ -485,6 +485,7 @@ export function App(): React.ReactElement {
         open={installModalOpen}
         platform={pwaInstall.platform}
         isInAppBrowser={pwaInstall.isInAppBrowser}
+        isSharedGithubOrigin={pwaInstall.isSharedGithubOrigin}
         onClose={() => setInstallModalOpen(false)}
       />
 
