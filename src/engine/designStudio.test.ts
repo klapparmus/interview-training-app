@@ -97,8 +97,9 @@ describe('designStudio engine', () => {
     expect(strongPivotOpt.label).toMatch(/2k-token windows/i);
     expect(strongPivotOpt.label).not.toMatch(/…$/);
 
-    // Day 1 Probe 1 must align its question with cache poisoning protection!
-    expect(probes[0].prompt).toMatch(/cache poisoning/i);
+    // Day 1 Probe 1 must align its title and question with cache poisoning protection!
+    expect(probes[0].title).toMatch(/cache poisoning/i);
+    expect(probes[0].prompt).toMatch(/decision cache.*stale ALLOW/i);
     const strongMechOpt = probes[0].options.find((o) => o.isStrong)!;
     expect(strongMechOpt.label).toMatch(/policy_version/i);
     expect(strongMechOpt.label).not.toMatch(/…$/);
@@ -115,11 +116,15 @@ describe('designStudio engine', () => {
     expect(trapFeedback.verdict).toBe('needs_sharpening');
   });
 
-  it('guarantees zero option truncation and topic-grounded prompts across all 30 days', () => {
+  it('guarantees curated bespoke probes, zero truncation, and unique distractors across all 30 days', () => {
     expect(allDays).toHaveLength(30);
     for (const day of allDays) {
       const probes = buildStaffProbes(day.design);
       expect(probes).toHaveLength(2);
+
+      // Every single option label across Probe 0 and Probe 1 must be distinct (zero duplicate distractors)
+      const allLabels = probes.flatMap((p) => p.options.map((o) => o.label));
+      expect(new Set(allLabels).size, `Day ${day.day} has duplicate probe options`).toBe(6);
 
       for (const probe of probes) {
         expect(probe.options).toHaveLength(3);
@@ -131,12 +136,30 @@ describe('designStudio engine', () => {
           expect(opt.label.trim().endsWith('...'), `Day ${day.day} ellipsis: ${opt.label}`).toBe(false);
           expect(opt.label.length).toBeGreaterThanOrEqual(45);
         }
-
-        // Every probe's title/topic must align with its prompt or scenario
-        const combinedPrompt = `${probe.title} ${probe.scenario} ${probe.prompt}`.toLowerCase();
-        expect(combinedPrompt.length).toBeGreaterThan(40);
       }
     }
+
+    // Issue #13 specific regressions: Days 2, 10, 15, 25
+    const day2Probes = buildStaffProbes(allDays[1].design);
+    expect(day2Probes[0].prompt).toMatch(/100KB|metadata/i);
+    expect(day2Probes[0].prompt).not.toMatch(/500GB/i);
+    expect(day2Probes[0].options.find((o) => o.isStrong)!.label).toMatch(/packfile/i);
+    expect(day2Probes[1].options.find((o) => o.isStrong)!.label).toMatch(/KMS/i);
+
+    const day10Probes = buildStaffProbes(allDays[9].design);
+    expect(day10Probes[0].prompt).toMatch(/100k|prefill|TPOT/i);
+    expect(day10Probes[0].options.find((o) => o.isStrong)!.label).toMatch(/Disaggregate|Prefill/i);
+
+    const day15Probes = buildStaffProbes(allDays[14].design);
+    expect(day15Probes[0].prompt).toMatch(/rubric/i);
+    expect(day15Probes[1].prompt).toMatch(/blind/i);
+    for (const opt of day15Probes[1].options) {
+      expect(opt.label).not.toMatch(/SQL database|IAM credentials/i);
+    }
+
+    const day25Probes = buildStaffProbes(allDays[24].design);
+    expect(day25Probes[0].prompt).toMatch(/GPU cost|score every generated token/i);
+    expect(day25Probes[0].prompt).not.toMatch(/API key or SSN/i);
   });
 
   it('grounds every progressive reference architecture layer narration in the exact added nodes across all 30 days', () => {
@@ -159,6 +182,12 @@ describe('designStudio engine', () => {
     expect(day1Steps[3].addedTierLabel).toBe('Async & Streaming');
     expect(day1Steps[3].whyThisLayer).toContain('Audit & Shadow Bus');
     expect(day1Steps[3].whyThisLayer).not.toMatch(/cache poisoning/i);
+
+    // Issue #13 Day 15 Step 1 (Authoring Workbench UI) must NOT bleed Rollout Cache narration
+    const day15Steps = buildProgressiveReferenceSteps(allDays[14].design);
+    expect(day15Steps[0].addedTierLabel).toBe('Edge & Ingress');
+    expect(day15Steps[0].whyThisLayer).toContain('Authoring Workbench UI');
+    expect(day15Steps[0].whyThisLayer).not.toMatch(/rollout caching/i);
 
     // Every step across all 30 days must explicitly name every added node in that layer
     for (const day of allDays) {
