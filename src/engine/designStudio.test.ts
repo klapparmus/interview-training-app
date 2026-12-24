@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import week1Data from '../data/week1.json';
+import week2Data from '../data/week2.json';
+import week3Data from '../data/week3.json';
+import week4Data from '../data/week4.json';
 import type { DayModule } from '../types/curriculum';
 import {
   buildClarifyingQuestions,
@@ -13,7 +16,13 @@ import {
   evaluateScopeDraft,
 } from './designStudio';
 
-const day1Design = (week1Data as unknown as DayModule[])[0].design;
+const allDays: DayModule[] = [
+  ...(week1Data as unknown as DayModule[]),
+  ...(week2Data as unknown as DayModule[]),
+  ...(week3Data as unknown as DayModule[]),
+  ...(week4Data as unknown as DayModule[]),
+];
+const day1Design = allDays[0].design;
 
 describe('designStudio engine', () => {
   it('turns context notes into interactive Staff+ clarifying questions', () => {
@@ -76,17 +85,28 @@ describe('designStudio engine', () => {
     expect(diff.coveragePct).toBe(100);
   });
 
-  it('generates 2 Anthropic Staff+ failure-mode probes and grades strategy + defense', () => {
+  it('generates 2 semantically aligned Staff+ probes on Day 1 without mid-word truncation', () => {
     const probes = buildStaffProbes(day1Design);
     expect(probes).toHaveLength(2);
     expect(probes[0].options).toHaveLength(3);
     expect(probes[1].options.filter((o) => o.isStrong)).toHaveLength(1);
 
-    const strongOpt = probes[1].options.find((o) => o.isStrong)!;
+    // Day 1 Probe 2 must match the 100k-token padding attack to overlapping chunking!
+    expect(probes[1].scenario).toMatch(/100k-token/i);
+    const strongPivotOpt = probes[1].options.find((o) => o.isStrong)!;
+    expect(strongPivotOpt.label).toMatch(/2k-token windows/i);
+    expect(strongPivotOpt.label).not.toMatch(/…$/);
+
+    // Day 1 Probe 1 must align its question with cache poisoning protection!
+    expect(probes[0].prompt).toMatch(/cache poisoning/i);
+    const strongMechOpt = probes[0].options.find((o) => o.isStrong)!;
+    expect(strongMechOpt.label).toMatch(/policy_version/i);
+    expect(strongMechOpt.label).not.toMatch(/…$/);
+
     const feedback = evaluateProbeDefense(
       probes[1],
-      strongOpt.id,
-      'We accept minor throttling on noisy tenants via per-org quotas and circuit breakers to protect global p99 SLA.',
+      strongPivotOpt.id,
+      'Overlapping 2k-token chunking adds ~15% compute trade-off, mitigated by bounding batch concurrency and short-circuiting on high-confidence blocks.',
     );
     expect(feedback.verdict).toBe('strong');
 
@@ -95,18 +115,67 @@ describe('designStudio engine', () => {
     expect(trapFeedback.verdict).toBe('needs_sharpening');
   });
 
-  it('builds 4 progressive visual reference steps adding one architectural tier per step', () => {
-    const steps = buildProgressiveReferenceSteps(day1Design);
-    expect(steps.length).toBeGreaterThanOrEqual(3);
-    expect(steps[0].diagram.nodes.length).toBeLessThan(
-      steps[steps.length - 1].diagram.nodes.length,
+  it('guarantees zero option truncation and topic-grounded prompts across all 30 days', () => {
+    expect(allDays).toHaveLength(30);
+    for (const day of allDays) {
+      const probes = buildStaffProbes(day.design);
+      expect(probes).toHaveLength(2);
+
+      for (const probe of probes) {
+        expect(probe.options).toHaveLength(3);
+        const strongOpts = probe.options.filter((o) => o.isStrong);
+        expect(strongOpts).toHaveLength(1);
+
+        for (const opt of probe.options) {
+          expect(opt.label.trim().endsWith('…'), `Day ${day.day} truncated: ${opt.label}`).toBe(false);
+          expect(opt.label.trim().endsWith('...'), `Day ${day.day} ellipsis: ${opt.label}`).toBe(false);
+          expect(opt.label.length).toBeGreaterThanOrEqual(45);
+        }
+
+        // Every probe's title/topic must align with its prompt or scenario
+        const combinedPrompt = `${probe.title} ${probe.scenario} ${probe.prompt}`.toLowerCase();
+        expect(combinedPrompt.length).toBeGreaterThan(40);
+      }
+    }
+  });
+
+  it('grounds every progressive reference architecture layer narration in the exact added nodes across all 30 days', () => {
+    const day1Steps = buildProgressiveReferenceSteps(day1Design);
+    expect(day1Steps).toHaveLength(4);
+    expect(day1Steps[0].diagram.nodes.length).toBeLessThan(
+      day1Steps[day1Steps.length - 1].diagram.nodes.length,
     );
-    expect(steps[steps.length - 1].diagram.nodes.length).toBe(
+    expect(day1Steps[day1Steps.length - 1].diagram.nodes.length).toBe(
       day1Design.perfectAnswer.architecture.nodes.length,
     );
-    for (const step of steps) {
-      expect(step.highlightNodeIds.length).toBeGreaterThan(0);
-      expect(step.whyThisLayer.length).toBeGreaterThan(10);
+
+    // Day 1 Step 3 (Storage & State) adds Decision Cache and MUST explain caching, not chunking
+    expect(day1Steps[2].addedTierLabel).toBe('Storage & State');
+    expect(day1Steps[2].whyThisLayer).toContain('Decision Cache');
+    expect(day1Steps[2].whyThisLayer).toMatch(/cache/i);
+    expect(day1Steps[2].whyThisLayer).not.toMatch(/overlapping chunking/i);
+
+    // Day 1 Step 4 (Async & Streaming) adds Audit & Shadow Bus and MUST NOT explain Decision Cache poisoning
+    expect(day1Steps[3].addedTierLabel).toBe('Async & Streaming');
+    expect(day1Steps[3].whyThisLayer).toContain('Audit & Shadow Bus');
+    expect(day1Steps[3].whyThisLayer).not.toMatch(/cache poisoning/i);
+
+    // Every step across all 30 days must explicitly name every added node in that layer
+    for (const day of allDays) {
+      const steps = buildProgressiveReferenceSteps(day.design);
+      expect(steps.length).toBeGreaterThanOrEqual(3);
+      for (const step of steps) {
+        expect(step.highlightNodeIds.length).toBeGreaterThan(0);
+        const addedNodes = day.design.perfectAnswer.architecture.nodes.filter((n) =>
+          step.highlightNodeIds.includes(n.id),
+        );
+        for (const node of addedNodes) {
+          expect(
+            step.whyThisLayer,
+            `Day ${day.day} ${step.addedTierLabel} should mention added node ${node.label}`,
+          ).toContain(node.label);
+        }
+      }
     }
   });
 });

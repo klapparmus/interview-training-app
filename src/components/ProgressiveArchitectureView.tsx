@@ -108,10 +108,10 @@ export const ProgressiveArchitectureView: React.FC<
           disabled={clamped === 0}
           onClick={() => setStepIndex((i) => Math.max(0, i - 1))}
           aria-label="Previous architecture layer"
-          style={{ flex: 1 }}
+          style={{ flex: 1, padding: '0 12px' }}
         >
-          <ChevronLeft size={16} aria-hidden="true" />
-          <span>Previous Layer</span>
+          <ChevronLeft size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
+          <span>Previous</span>
         </button>
 
         <button
@@ -120,12 +120,12 @@ export const ProgressiveArchitectureView: React.FC<
           disabled={clamped >= steps.length - 1}
           onClick={() => setStepIndex((i) => Math.min(steps.length - 1, i + 1))}
           aria-label="Next architecture layer"
-          style={{ flex: 1 }}
+          style={{ flex: 1, padding: '0 12px' }}
         >
           <span>
-            {clamped >= steps.length - 1 ? 'Full Architecture' : 'Next Layer'}
+            {clamped >= steps.length - 1 ? 'All Layers' : 'Next Layer'}
           </span>
-          <ChevronRight size={16} aria-hidden="true" />
+          <ChevronRight size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
         </button>
       </div>
     </section>

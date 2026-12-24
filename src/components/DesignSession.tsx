@@ -1120,7 +1120,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                       data-testid="goto-whiteboard-btn"
                       onClick={() => handleSetStudioStep('whiteboard')}
                     >
-                      <span>Next: Build Your Architecture Whiteboard</span>
+                      <span>Next: Build Whiteboard</span>
                       <ArrowRight size={17} aria-hidden="true" />
                     </button>
                   </div>
@@ -1543,7 +1543,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                       data-testid="goto-deep-dive-btn"
                       onClick={() => handleSetStudioStep('deep_dive')}
                     >
-                      <span>Next: Stress-Test &amp; Trade-Off Deep Dives</span>
+                      <span>Next: Trade-Off Deep Dives</span>
                       <ArrowRight size={17} aria-hidden="true" />
                     </button>
                   </div>
@@ -1616,7 +1616,11 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                         lineHeight: 1.55,
                       }}
                     >
-                      <strong>{pIdx === 1 ? 'Constraint Pivot: ' : 'Scenario: '}</strong>
+                      <strong>
+                        {probe.badge.includes('Constraint Pivot')
+                          ? 'Constraint Pivot: '
+                          : 'Scenario: '}
+                      </strong>
                       <RichInlineText text={probe.scenario} />
                     </div>
 
@@ -1627,7 +1631,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                         aria-hidden="true"
                         style={{ verticalAlign: 'middle', marginRight: 6 }}
                       />
-                      {probe.prompt}
+                      <RichInlineText text={probe.prompt} />
                     </p>
 
                     {/* 3 Strategy Option Cards */}
@@ -1837,7 +1841,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                   data-testid="finish-design-studio-btn"
                   onClick={handleFinishSprint}
                 >
-                  <span>Finish &amp; See Step-by-Step Solution</span>
+                  <span>Finish &amp; See Solution</span>
                   <ArrowRight size={17} aria-hidden="true" />
                 </button>
               </section>
@@ -2370,12 +2374,16 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                       <div style={{ fontWeight: 700, fontSize: 14.5, color: 'var(--sage)' }}>
                         Drill Reference Answer
                       </div>
-                      <p style={{ margin: 0, fontSize: 14 }}>{drill.perfectAnswer.summary}</p>
+                      <p style={{ margin: 0, fontSize: 14 }}>
+                        <RichInlineText text={drill.perfectAnswer.summary} />
+                      </p>
                       <div>
                         <strong style={{ fontSize: 13 }}>QPS &amp; Capacity Math:</strong>
                         <ul style={{ margin: '4px 0 0', paddingLeft: 18, fontSize: 13.5 }}>
                           {drill.perfectAnswer.qpsMath.map((m, mIdx) => (
-                            <li key={mIdx}>{m}</li>
+                            <li key={mIdx}>
+                              <RichInlineText text={m} />
+                            </li>
                           ))}
                         </ul>
                       </div>
@@ -2386,7 +2394,9 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                         <strong style={{ fontSize: 13 }}>Key Trade-Offs:</strong>
                         <ul style={{ margin: '4px 0 0', paddingLeft: 18, fontSize: 13.5 }}>
                           {drill.perfectAnswer.keyTradeoffs.map((t, tIdx) => (
-                            <li key={tIdx}>{t}</li>
+                            <li key={tIdx}>
+                              <RichInlineText text={t} />
+                            </li>
                           ))}
                         </ul>
                       </div>

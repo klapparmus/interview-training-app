@@ -535,50 +535,390 @@ export function critiqueStudioArchitecture(
   };
 }
 
+const SEMANTIC_STOPWORDS = new Set([
+  'the', 'and', 'for', 'with', 'from', 'that', 'this', 'how', 'you', 'your',
+  'when', 'what', 'into', 'over', 'under', 'more', 'less', 'also', 'only',
+  'just', 'one', 'two', 'new', 'all', 'not', 'can', 'are', 'will', 'does',
+  'must', 'without', 'during', 'within', 'across', 'while', 'each', 'every',
+  'about', 'avoid', 'handle', 'prevent', 'keep', 'make', 'use', 'using',
+  'used', 'system', 'design', 'model', 'data', 'service', 'services',
+  'between', 'before', 'after', 'than', 'then', 'their', 'they', 'them',
+  'there', 'these', 'those', 'would', 'should', 'could', 'being', 'have',
+  'has', 'had', 'been', 'were', 'was', 'but', 'its', 'per', 'via', 'both',
+  'same', 'other', 'most', 'first', 'high', 'low', 'fast', 'slow', 'single',
+  'full', 'real', 'time', 'work', 'path', 'step', 'need', 'needs', 'ensure',
+  'ensures', 'lets', 'runs', 'running', 'instead', 'rather', 'through',
+  'against', 'above', 'below', 'any', 'event', 'events', 'request',
+  'requests', 'traffic', 'safety', 'check', 'checks', 'enforcement',
+  'worker', 'workers', 'query', 'queries', 'gate', 'gates', 'tier', 'tiers',
+  'layer', 'layers',
+]);
+
+function stemWord(word: string): string {
+  if (word.startsWith('async')) return 'async';
+  return word
+    .replace(/ies$/, 'y')
+    .replace(/ing$/, '')
+    .replace(/tion$/, 't')
+    .replace(/ed$/, '')
+    .replace(/es$/, '')
+    .replace(/s$/, '');
+}
+
+function extractSemanticTokens(text: string): Set<string> {
+  const words = (text || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+  const out = new Set<string>();
+  for (const w of words) {
+    if (w.length < 3 || SEMANTIC_STOPWORDS.has(w)) continue;
+    out.add(stemWord(w));
+  }
+  return out;
+}
+
+interface ParsedTradeoff {
+  topic: string;
+  detail: string;
+  full: string;
+}
+
+function parseTradeoff(raw: string): ParsedTradeoff {
+  const cleaned = raw.trim();
+  const colonIdx = cleaned.indexOf(': ');
+  if (colonIdx >= 4 && colonIdx <= 76) {
+    const topic = cleaned.slice(0, colonIdx).trim();
+    const rest = cleaned.slice(colonIdx + 2).trim();
+    const detail = /^[a-z]/.test(rest)
+      ? `${rest[0].toUpperCase()}${rest.slice(1)}`
+      : rest;
+    return { topic, detail, full: cleaned };
+  }
+  const verbMatch = cleaned.match(
+    /^([^.,;]+?)\s+(?:lets|prevents|eliminates|ensures|stops|cuts|keeps|allows|avoids)\b/i,
+  );
+  const topic = verbMatch
+    ? verbMatch[1].trim()
+    : cleaned.split(/[.,]/)[0].slice(0, 64).trim();
+  return { topic, detail: cleaned, full: cleaned };
+}
+
+function lowerTopicStart(topic: string): string {
+  const trimmed = topic.trim();
+  if (!trimmed) return 'this trade-off';
+  // Preserve acronyms, digits, or proper names like CRDT, CRP, HNSW, 3x, 1:1, Mercator
+  if (/^[0-9]/.test(trimmed) || /^[A-Z]{2,}/.test(trimmed) || /^Mercator\b/.test(trimmed)) {
+    return trimmed;
+  }
+  return `${trimmed[0].toLowerCase()}${trimmed.slice(1)}`;
+}
+
+function scoreTextAgainstTradeoff(
+  text: string,
+  parsed: ParsedTradeoff,
+): { score: number; topicHits: number; detailHits: number } {
+  const textTokens = extractSemanticTokens(text);
+  const topicTokens = extractSemanticTokens(parsed.topic);
+  const detailTokens = extractSemanticTokens(parsed.detail);
+  let topicHits = 0;
+  let detailHits = 0;
+  for (const t of topicTokens) {
+    if (textTokens.has(t)) topicHits += 1;
+  }
+  for (const t of detailTokens) {
+    if (textTokens.has(t) && !topicTokens.has(t)) detailHits += 1;
+  }
+  return {
+    score: topicHits * 3 + detailHits,
+    topicHits,
+    detailHits,
+  };
+}
+
+function pickProbeDistractors(
+  corpus: string,
+  isPivot: boolean,
+): [
+  { id: string; label: string; explanation: string },
+  { id: string; label: string; explanation: string },
+] {
+  const lower = corpus.toLowerCase();
+
+  if (/(cache|redis|poison|ttl|stale|invalidat)/.test(lower)) {
+    return [
+      {
+        id: 'opt-flat-ttl',
+        label:
+          'Store raw decision entries in Redis on a flat 30-minute TTL without version keys and run manual full-cluster flushes after policy rollouts.',
+        explanation:
+          'Creates a dangerous stale-ALLOW window during rollouts and triggers a thundering herd against GPU workers on every manual cache flush.',
+      },
+      {
+        id: 'opt-no-cache-sync',
+        label:
+          'Skip caching completely and execute every deterministic rule, model inference, and audit write synchronously inside one request handler.',
+        explanation:
+          'Wastes GPU capacity on repeated payloads and couples tail latency directly to downstream audit storage.',
+      },
+    ];
+  }
+
+  if (/(packfile|erasure|replic|metadata|s3|bucket|holdout|checkpoint|contamination)/.test(lower)) {
+    return [
+      {
+        id: 'opt-flat-sql-store',
+        label:
+          'Store every artifact as an individual row in one primary SQL database with synchronous 3x cross-region writes on the hot request path.',
+        explanation:
+          'Explodes metadata index size at billion-object scale and turns cross-region storage latency into a global throughput bottleneck.',
+      },
+      {
+        id: 'opt-shared-iam-bucket',
+        label:
+          'Grant training and evaluation workers shared read-write IAM credentials on one unified bucket to avoid cross-bucket isolation overhead.',
+        explanation:
+          'Breaks the structural train/eval contamination wall so an accidental training job can memorize holdout safety benchmarks.',
+      },
+    ];
+  }
+
+  if (/(grader|rubric|kappa|blind|anchor|canary|variance|calibration|judge|audit)/.test(lower)) {
+    return [
+      {
+        id: 'opt-uncalibrated-promote',
+        label:
+          'Promote new LLM grader prompts directly into blocking release gates after a single uncalibrated sample run at default temperature.',
+        explanation:
+          'Silent prompt variance and unmeasured false negatives will either block safe launches or let regressions slip through unflagged.',
+      },
+      {
+        id: 'opt-labeled-ab',
+        label:
+          'Expose checkpoint version names, model sizes, and historical pass rates inline during grading so reviewers can resolve edge cases faster.',
+        explanation:
+          'Introduces confirmation bias and unblinded preference drift, invalidating comparative safety measurements across checkpoints.',
+      },
+    ];
+  }
+
+  if (/(chunk|token|prefill|decode|truncat|window|stride|holdback|prefix)/.test(lower)) {
+    return [
+      {
+        id: 'opt-truncate-front',
+        label:
+          'Truncate long prompts to the first 4k tokens and bypass deeper scoring whenever batch queue depth crosses 2x your p99 latency budget.',
+        explanation:
+          'Attackers can trivially pad benign text in front of harmful payloads or trigger load spikes to bypass safety classification.',
+      },
+      {
+        id: 'opt-full-buffer-block',
+        label:
+          'Buffer the entire multi-thousand-token response in memory until generation finishes before running one synchronous post-check.',
+        explanation:
+          'Destroys streaming time-to-first-token (TTFT) and exhausts gateway memory under high concurrency.',
+      },
+    ];
+  }
+
+  if (/(partition|kafka|queue|broker|cardinality|metric|alert|velocity|flood|sybil|graph|pagination|offset)/.test(lower)) {
+    return [
+      {
+        id: 'opt-shared-queue-retry',
+        label:
+          'Route critical safety events and bulk low-priority jobs through one shared queue with unbounded synchronous retries on downstream errors.',
+        explanation:
+          'Lets bulk backlogs starve urgent safety enforcement and amplifies partial outages into cascading retry storms.',
+      },
+      {
+        id: 'opt-unbounded-scan',
+        label:
+          'Keep raw unbounded labels and deep offset scans on the primary index, then rely on an hourly batch cron job to prune hot keys.',
+        explanation:
+          'Blows up RAM cardinality and O(offset) scatter-gather costs long before an hourly cleanup job ever runs.',
+      },
+    ];
+  }
+
+  if (isPivot) {
+    return [
+      {
+        id: 'opt-fail-open-all',
+        label:
+          'Fail open globally and bypass safety checks or tenant quotas whenever p99 latency exceeds 2x SLA so nominal uptime stays near 100%.',
+        explanation:
+          'Unacceptable for Anthropic Safeguards: attackers can intentionally induce load spikes to bypass high-severity safety invariants.',
+      },
+      {
+        id: 'opt-unbounded-retry',
+        label:
+          'Retry failed downstream calls synchronously in a tight loop with no circuit breaker or load shedding until worker capacity recovers.',
+        explanation:
+          'Triggers a retry storm that amplifies load 5-10x and turns a partial degradation into a full service outage.',
+      },
+    ];
+  }
+
+  return [
+    {
+      id: 'opt-sync-mono',
+      label:
+        'Run every validation check, database write, and audit log synchronously inside one API handler so the deployment stays monolithic.',
+      explanation:
+        'Fails under production load: synchronous coupling ties tail latency and availability directly to your slowest downstream store.',
+    },
+    {
+      id: 'opt-untyped',
+      label:
+        'Skip explicit version keys and idempotency tokens, letting callers retry raw payloads whenever a downstream worker times out.',
+      explanation:
+        'Causes silent duplicate writes, policy drift during rollouts, and unreproducible safety audit trails.',
+    },
+  ];
+}
+
 /**
- * Step 3: Builds 2 realistic Anthropic Staff+ Failure-Mode & Trade-Off Probes
- * from each day's real curriculum (mechanism deep dive + constraint pivot).
+ * Step 3: Builds 2 semantically aligned Anthropic Staff+ Failure-Mode & Trade-Off
+ * Probes from each day's real curriculum with zero text truncation and balanced options.
  */
 export function buildStaffProbes(problem: SystemDesignProblem): StaffProbeItem[] {
   const stage1 = problem.stages[0];
   const stage2 = problem.stages[1];
   const stage3 = problem.stages[2];
-  const tradeoffs = problem.perfectAnswer.step3DeepDiveTradeoffs ?? [];
+  const stage4 = problem.stages[3];
+  const rawTradeoffs = problem.perfectAnswer.step3DeepDiveTradeoffs ?? [];
   const wrapUp = problem.perfectAnswer.step4WrapUpMindMap ?? [];
 
-  const strongMechanism =
-    tradeoffs[0] ??
-    problem.perfectAnswer.step2HighLevelSummary;
-
-  const strongPivot =
-    tradeoffs[1] ??
+  const parsedTradeoffs = rawTradeoffs.map(parseTradeoff);
+  const fallbackTradeoff = parseTradeoff(
     wrapUp[0] ??
-    'Isolate hot tenants with per-org quotas, shed non-critical load via circuit breakers, and preserve fail-closed safety invariants.';
+      'Graceful degradation: isolate hot tenants with per-org quotas, shed non-critical load via circuit breakers, and preserve fail-closed safety invariants.',
+  );
+
+  // 1. Find the strongest Constraint Pivot <-> Trade-Off match for Deep Dive 2
+  const candidateTwists = [
+    stage3?.constraintTwist,
+    stage4?.constraintTwist,
+    stage2?.constraintTwist,
+    stage1?.constraintTwist,
+  ].filter((t): t is string => Boolean(t && t.trim()));
+
+  let bestPivotMatch: {
+    score: number;
+    topicHits: number;
+    detailHits: number;
+    twist: string;
+    tIdx: number;
+  } = { score: 0, topicHits: 0, detailHits: 0, twist: '', tIdx: -1 };
+
+  for (const twist of candidateTwists) {
+    parsedTradeoffs.forEach((tr, tIdx) => {
+      const res = scoreTextAgainstTradeoff(twist, tr);
+      if (res.score > bestPivotMatch.score) {
+        bestPivotMatch = { ...res, twist, tIdx };
+      }
+    });
+  }
+
+  const hasStrongPivotMatch =
+    bestPivotMatch.tIdx >= 0 &&
+    ((bestPivotMatch.topicHits >= 1 && bestPivotMatch.detailHits >= 2) ||
+      bestPivotMatch.detailHits >= 3 ||
+      (bestPivotMatch.topicHits >= 2 && bestPivotMatch.detailHits >= 1));
+
+  const pivotTradeoffIdx = hasStrongPivotMatch
+    ? bestPivotMatch.tIdx
+    : parsedTradeoffs.length > 1
+      ? 1
+      : 0;
+  const primaryTradeoffIdx =
+    parsedTradeoffs.length > 1 ? (pivotTradeoffIdx === 0 ? 1 : 0) : 0;
+
+  const primaryParsed = parsedTradeoffs[primaryTradeoffIdx] ?? fallbackTradeoff;
+  const pivotParsed = parsedTradeoffs[pivotTradeoffIdx] ?? fallbackTradeoff;
+
+  // 2. Build Probe 1 prompt directly grounded in primaryParsed (use stage probe ONLY if topic strongly matches)
+  const allSignals = [
+    ...(stage2?.expectedSignals ?? []),
+    ...(stage3?.expectedSignals ?? []),
+    ...(stage4?.expectedSignals ?? []),
+  ];
+  let matchedSignalPrompt: string | null = null;
+  let bestSigTopicHits = 0;
+  for (const sig of allSignals) {
+    const res = scoreTextAgainstTradeoff(
+      `${sig.concept} ${sig.probeIfMissed}`,
+      primaryParsed,
+    );
+    if (res.topicHits >= 2 && res.topicHits > bestSigTopicHits) {
+      bestSigTopicHits = res.topicHits;
+      matchedSignalPrompt = sig.probeIfMissed;
+    }
+  }
+
+  const primaryPrompt =
+    matchedSignalPrompt ??
+    (primaryParsed.topic.includes(' vs ')
+      ? `Which Staff+ decision best resolves ${primaryParsed.topic} for ${problem.title}, and what operational downside do you accept?`
+      : `Which Staff+ approach best addresses ${lowerTopicStart(primaryParsed.topic)} in ${problem.title} without sacrificing latency or correctness?`);
+
+  const open2Score = scoreTextAgainstTradeoff(
+    stage2?.interviewerOpening ?? '',
+    primaryParsed,
+  ).score;
+  const open3Score = scoreTextAgainstTradeoff(
+    stage3?.interviewerOpening ?? '',
+    primaryParsed,
+  ).score;
+  const primaryScenario =
+    (open3Score >= open2Score ? stage3?.interviewerOpening : stage2?.interviewerOpening) ||
+    stage3?.interviewerOpening ||
+    stage2?.interviewerOpening ||
+    `Walk through the core bottleneck and data-plane trade-off for ${problem.title}.`;
+
+  // 3. Build Probe 2 scenario & prompt directly grounded in pivotParsed
+  const pivotScenario = hasStrongPivotMatch
+    ? bestPivotMatch.twist
+    : stage4?.interviewerOpening ||
+      stage3?.interviewerOpening ||
+      `Stress-test failure modes and production hardening for ${problem.title}.`;
+
+  const pivotPrompt = hasStrongPivotMatch
+    ? `Under this constraint pivot, which Staff+ strategy handles ${lowerTopicStart(pivotParsed.topic)} cleanly while protecting safety invariants and latency?`
+    : pivotParsed.topic.includes(' vs ')
+      ? `Which Staff+ trade-off best resolves ${pivotParsed.topic} under production stress, and how do you mitigate its downside?`
+      : `Which Staff+ strategy best handles ${lowerTopicStart(pivotParsed.topic)} under production stress, and how do you mitigate its downside?`;
+
+  const [p1DistA, p1DistB] = pickProbeDistractors(
+    `${primaryParsed.full} ${primaryScenario}`,
+    false,
+  );
+  const [p2DistA, p2DistB] = pickProbeDistractors(
+    `${pivotParsed.full} ${pivotScenario}`,
+    true,
+  );
 
   const probe1Options = deterministicShift<ProbeOption>(
     [
       {
         id: 'opt-strong',
-        label: strongMechanism.length > 140 ? `${strongMechanism.slice(0, 137)}…` : strongMechanism,
+        label: primaryParsed.detail,
         isStrong: true,
         explanation:
-          'Staff+ choice: balances latency, correctness, and clean decoupling with explicit bounds.',
+          'Staff+ choice: balances latency, correctness, and clean decoupling with explicit operational bounds.',
       },
       {
-        id: 'opt-sync-mono',
-        label:
-          'Run every check, DB write, and audit log synchronously inside one API handler so code stays simple.',
+        id: p1DistA.id,
+        label: p1DistA.label,
         isStrong: false,
-        explanation:
-          'Fails under load: synchronous coupling ties tail latency and availability directly to your slowest downstream store.',
+        explanation: p1DistA.explanation,
       },
       {
-        id: 'opt-untyped',
-        label:
-          'Skip explicit versioning and idempotency keys; let clients retry raw payloads on timeout.',
+        id: p1DistB.id,
+        label: p1DistB.label,
         isStrong: false,
-        explanation:
-          'Causes silent duplicate writes, policy drift during rollouts, and unreproducible safety audits.',
+        explanation: p1DistB.explanation,
       },
     ],
     problem.day,
@@ -588,70 +928,68 @@ export function buildStaffProbes(problem: SystemDesignProblem): StaffProbeItem[]
     [
       {
         id: 'opt-strong',
-        label: strongPivot.length > 140 ? `${strongPivot.slice(0, 137)}…` : strongPivot,
+        label: pivotParsed.detail,
         isStrong: true,
         explanation:
-          'Staff+ choice: degrades gracefully under stress while protecting safety invariants and healthy tenants.',
+          'Staff+ choice: degrades gracefully under stress while preserving safety invariants and healthy tenants.',
       },
       {
-        id: 'opt-fail-open-all',
-        label:
-          'Fail open globally (bypass safety checks & quotas) whenever latency crosses 2× SLA so uptime stays 100%.',
+        id: p2DistA.id,
+        label: p2DistA.label,
         isStrong: false,
-        explanation:
-          'Unacceptable for Anthropic Safeguards: attackers can deliberately trigger load spikes to bypass high-severity safety checks.',
+        explanation: p2DistA.explanation,
       },
       {
-        id: 'opt-unbounded-retry',
-        label:
-          'Retry failed downstream calls in a tight loop with no circuit breaker until capacity catches up.',
+        id: p2DistB.id,
+        label: p2DistB.label,
         isStrong: false,
-        explanation:
-          'Triggers a retry storm that amplifies load 5–10× and turns a partial degradation into a total outage.',
+        explanation: p2DistB.explanation,
       },
     ],
     problem.day + 1,
   );
 
-  const pivotText =
-    stage3?.constraintTwist ||
-    stage1?.constraintTwist ||
-    'A sudden 10× traffic burst degrades downstream workers while adversarial traffic probes edge cases.';
+  const primaryKeywords = Array.from(
+    new Set([
+      ...extractSemanticTokens(primaryParsed.full),
+      ...(stage2?.expectedSignals.flatMap((s) => s.keywords) ?? []),
+      ...(stage3?.expectedSignals.flatMap((s) => s.keywords) ?? []),
+    ]),
+  );
+
+  const pivotKeywords = Array.from(
+    new Set([
+      ...extractSemanticTokens(pivotParsed.full),
+      ...(stage3?.expectedSignals.flatMap((s) => s.keywords) ?? []),
+      ...(stage4?.expectedSignals.flatMap((s) => s.keywords) ?? []),
+    ]),
+  );
 
   return [
     {
       id: `probe-mechanism-${problem.id}`,
-      badge: 'Deep Dive 1 • Core Bottleneck & Contract',
-      title: stage2?.label || 'Data Flow, APIs & Hot-Path Trade-Off',
-      scenario:
-        stage2?.interviewerOpening ||
-        'Walk through the critical hot path and contract between your services.',
-      prompt:
-        stage2?.expectedSignals[0]?.probeIfMissed ||
-        'Which architectural approach handles this bottleneck best, and what downside do you accept?',
+      badge: 'Deep Dive 1 • Core Trade-Off',
+      title: primaryParsed.topic,
+      scenario: primaryScenario,
+      prompt: primaryPrompt,
       options: probe1Options,
-      expectedKeywords: [
-        ...(stage2?.expectedSignals.flatMap((s) => s.keywords) ?? []),
-        ...(stage3?.expectedSignals[0]?.keywords ?? []),
-      ],
-      staffPrinciple: strongMechanism,
-      tradeoffBullets: tradeoffs.slice(0, 2),
+      expectedKeywords: primaryKeywords,
+      staffPrinciple: primaryParsed.full,
+      tradeoffBullets: rawTradeoffs.slice(0, 2),
     },
     {
       id: `probe-pivot-${problem.id}`,
-      badge: 'Deep Dive 2 • Anthropic Constraint Pivot',
-      title: 'Failure Modes, Safety & Graceful Degradation',
-      scenario: pivotText,
-      prompt:
-        stage3?.expectedSignals[0]?.probeIfMissed ||
-        'What breaks first under this pivot, and how do you protect safety invariants and healthy tenants?',
+      badge: hasStrongPivotMatch
+        ? 'Deep Dive 2 • Anthropic Constraint Pivot'
+        : 'Deep Dive 2 • Failure Mode & Hardening',
+      title: pivotParsed.topic,
+      scenario: pivotScenario,
+      prompt: pivotPrompt,
       options: probe2Options,
-      expectedKeywords: [
-        ...(stage3?.expectedSignals.flatMap((s) => s.keywords) ?? []),
-        ...(problem.stages[3]?.expectedSignals.flatMap((s) => s.keywords) ?? []),
-      ],
-      staffPrinciple: strongPivot,
-      tradeoffBullets: tradeoffs.slice(1).length > 0 ? tradeoffs.slice(1) : wrapUp.slice(0, 2),
+      expectedKeywords: pivotKeywords,
+      staffPrinciple: pivotParsed.full,
+      tradeoffBullets:
+        rawTradeoffs.slice(1).length > 0 ? rawTradeoffs.slice(1) : wrapUp.slice(0, 2),
     },
   ];
 }
@@ -698,10 +1036,96 @@ export function evaluateProbeDefense(
   };
 }
 
+const PROGRESSIVE_TIER_HINTS: Record<Tier, readonly string[]> = {
+  edge: [
+    'edge', 'gateway', 'ingress', 'auth', 'rate', 'quota', 'limit', 'bucket',
+    'cdn', 'client', 'proxy', 'tls', 'rps', 'qps', 'holdback', 'sse', 'workbench',
+  ],
+  core: [
+    'orchestrat', 'router', 'engine', 'classifier', 'eval', 'scorer', 'filter',
+    'planner', 'coordinator', 'compute', 'inference',
+  ],
+  store: [
+    'cache', 'redis', 'store', 'storage', 'db', 'database', 'postgres',
+    'clickhouse', 'olap', 's3', 'tsdb', 'index', 'vault', 'bucket', 'packfile',
+    'erasure', 'replica', 'ledger', 'state', 'hnsw', 'zset', 'checkpoint',
+    'metadata', 'snapshot', 'archive',
+  ],
+  async: [
+    'async', 'kafka', 'queue', 'bus', 'stream', 'audit', 'shadow', 'dlq',
+    'dead', 'backpressure', 'pubsub', 'batch', 'pool', 'rollout', 'grader',
+    'downsampl', 'replay', 'webhook', 'pipeline', 'crawl', 'ingest', 'scrubber',
+  ],
+};
+
+function formatAddedNodesSummary(nodes: ArchDiagramNode[]): string {
+  return nodes
+    .map((n) => (n.sub ? `${n.label} (${n.sub})` : n.label))
+    .join(', ');
+}
+
+function buildNodeGroundedLayerWhy(
+  problem: SystemDesignProblem,
+  tier: Tier,
+  addedNodes: ArchDiagramNode[],
+  usedBullets: Set<string>,
+): string {
+  const nodeList = formatAddedNodesSummary(addedNodes);
+
+  if (tier === 'core' && problem.perfectAnswer.step2HighLevelSummary) {
+    return `Adds ${nodeList}. ${problem.perfectAnswer.step2HighLevelSummary}`;
+  }
+
+  const nodeCorpus = addedNodes.map((n) => `${n.label} ${n.sub ?? ''}`).join(' ');
+  const nodeTokens = extractSemanticTokens(nodeCorpus);
+  const tierHintTokens = new Set(PROGRESSIVE_TIER_HINTS[tier].map(stemWord));
+
+  const candidateBullets = [
+    ...(problem.perfectAnswer.step1ScopeAndMath ?? []),
+    ...(problem.perfectAnswer.step3DeepDiveTradeoffs ?? []),
+    ...(problem.perfectAnswer.step4WrapUpMindMap ?? []),
+  ];
+
+  let bestBullet = '';
+  let bestScore = 0;
+
+  for (const bullet of candidateBullets) {
+    if (usedBullets.has(bullet)) continue;
+    const bt = extractSemanticTokens(bullet);
+    let nodeHits = 0;
+    let tierHits = 0;
+    for (const tok of nodeTokens) {
+      if (bt.has(tok)) nodeHits += 1;
+    }
+    for (const hint of tierHintTokens) {
+      if (bt.has(hint)) tierHits += 1;
+    }
+    const score = nodeHits * 4 + tierHits;
+    if (nodeHits >= 1 && score > bestScore) {
+      bestScore = score;
+      bestBullet = bullet;
+    }
+  }
+
+  if (bestBullet && bestScore >= 5) {
+    usedBullets.add(bestBullet);
+    return `Adds ${nodeList}. ${bestBullet}`;
+  }
+
+  const tierFallbacks: Record<Tier, string> = {
+    edge: `Adds ${nodeList} at the ingress boundary to authenticate traffic, absorb bursts, and enforce per-tenant limits before hitting core compute.`,
+    core: `Adds ${nodeList} to execute the synchronous request path and typed Python contracts cleanly.`,
+    store: `Adds ${nodeList} to serve hot state lookups and durable storage without turning stateless workers into stateful bottlenecks.`,
+    async: `Adds ${nodeList} to decouple slow, bursty, or audit-heavy work off the synchronous hot path for low tail latency and resilience.`,
+  };
+
+  return tierFallbacks[tier];
+}
+
 /**
  * Phase 3 Progressive Reference Walkthrough: Builds the Reference Architecture
- * layer-by-layer (Edge -> +Core -> +Store -> +Async) so learners see WHY each
- * box and arrow exists instead of staring at a static wall of boxes.
+ * layer-by-layer (Edge -> +Core -> +Store -> +Async) with narration grounded in
+ * the exact components added at each step.
  */
 export function buildProgressiveReferenceSteps(
   problem: SystemDesignProblem,
@@ -711,40 +1135,26 @@ export function buildProgressiveReferenceSteps(
     tier: Tier;
     title: string;
     tierLabel: string;
-    why: string;
   }> = [
     {
       tier: 'edge',
       title: 'Step 1: Edge & Ingress Guardrails',
       tierLabel: 'Edge & Ingress',
-      why:
-        problem.perfectAnswer.step1ScopeAndMath[0] ||
-        'Start at the edge: authenticate callers, enforce per-tenant quotas, and reject obvious abuse before touching expensive compute.',
     },
     {
       tier: 'core',
       title: 'Step 2: Core Processing & Decision Path',
       tierLabel: 'Core Services',
-      why:
-        problem.perfectAnswer.step2HighLevelSummary ||
-        'Wire the synchronous request flow through stateless core workers with typed Python contracts.',
     },
     {
       tier: 'store',
       title: 'Step 3: Low-Latency State & Durable Storage',
       tierLabel: 'Storage & State',
-      why:
-        problem.perfectAnswer.step3DeepDiveTradeoffs[0] ||
-        'Separate hot low-latency state (caches/counters) from durable relational metadata and analytical stores.',
     },
     {
       tier: 'async',
       title: 'Step 4: Async Decoupling & Production Hardening',
       tierLabel: 'Async & Streaming',
-      why:
-        problem.perfectAnswer.step3DeepDiveTradeoffs[1] ||
-        problem.perfectAnswer.step4WrapUpMindMap[0] ||
-        'Move audit logging, retries, and heavy offline evaluations onto asynchronous streams so the hot path stays fast and resilient.',
     },
   ];
 
@@ -754,6 +1164,7 @@ export function buildProgressiveReferenceSteps(
   const totalSteps = activeStages.length;
   const cumulativeNodes: ArchDiagramNode[] = [];
   const steps: ProgressiveArchStep[] = [];
+  const usedBullets = new Set<string>();
 
   activeStages.forEach((stage, idx) => {
     const addedNodes = ref.nodes.filter((n) => n.tier === stage.tier);
@@ -767,7 +1178,12 @@ export function buildProgressiveReferenceSteps(
       stepNumber: idx + 1,
       totalSteps,
       title: stage.title.replace(/^Step \d+:/, `Step ${idx + 1}:`),
-      whyThisLayer: stage.why,
+      whyThisLayer: buildNodeGroundedLayerWhy(
+        problem,
+        stage.tier,
+        addedNodes,
+        usedBullets,
+      ),
       addedTierLabel: stage.tierLabel,
       diagram: {
         nodes: [...cumulativeNodes],

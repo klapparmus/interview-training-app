@@ -421,12 +421,18 @@ test.describe('Full-Cycle E2E Interview Walkthrough', () => {
     );
     await page.getByTestId('check-scope-btn').click();
     await expect(page.getByTestId('scope-feedback-panel')).toBeVisible();
+    const gotoWbBtn = page.getByTestId('goto-whiteboard-btn');
+    await expect(gotoWbBtn).toBeVisible();
+    expect(
+      await gotoWbBtn.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+      'goto-whiteboard-btn label must not overflow its button box',
+    ).toBe(true);
     if (isMobileProject) {
       await expectNoHorizontalOverflow(page);
     }
 
     // Step 2: Interactive Tap-to-Build Live Whiteboard
-    await page.getByTestId('goto-whiteboard-btn').click();
+    await gotoWbBtn.click();
     await expect(page.getByTestId('live-whiteboard-empty')).toBeVisible();
 
     const palette = page.getByTestId('component-palette');
@@ -462,33 +468,54 @@ test.describe('Full-Cycle E2E Interview Walkthrough', () => {
     );
     await page.getByTestId('check-architecture-btn').click();
     await expect(page.getByTestId('architecture-critique-panel')).toBeVisible();
+    const gotoDdBtn = page.getByTestId('goto-deep-dive-btn');
+    await expect(gotoDdBtn).toBeVisible();
+    expect(
+      await gotoDdBtn.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+      'goto-deep-dive-btn label must not overflow its button box',
+    ).toBe(true);
     if (isMobileProject) {
       await expectNoHorizontalOverflow(page);
     }
 
     // Step 3: Anthropic Staff+ Failure Modes & Trade-Off Deep Dives
-    await page.getByTestId('goto-deep-dive-btn').click();
+    await gotoDdBtn.click();
+
+    // Verify zero mid-word ellipsis truncation across all 6 strategy options
+    const allProbeOptTexts = await page
+      .locator('button[data-testid^="probe-"][data-strong]')
+      .allInnerTexts();
+    expect(allProbeOptTexts).toHaveLength(6);
+    for (const txt of allProbeOptTexts) {
+      expect(txt.trim().endsWith('…'), `Truncated probe option: ${txt}`).toBe(false);
+    }
 
     await page.locator('[data-testid^="probe-0-opt-"][data-strong="true"]').first().click();
     await page.getByTestId('probe-defense-0').fill(
-      'We run deterministic blocklists in <2ms before invoking GPU classifiers, trading small memory overhead for 10x lower GPU cost and tighter p99.',
+      'Keying the decision cache by policy_version adds a brief cold-cache miss trade-off on rollouts, mitigated by shadow pre-warming.',
     );
     await page.getByTestId('check-probe-0').click();
     await expect(page.getByTestId('probe-feedback-0')).toBeVisible();
 
     await page.locator('[data-testid^="probe-1-opt-"][data-strong="true"]').first().click();
     await page.getByTestId('probe-defense-1').fill(
-      'Per-org token buckets isolate the 2% hot keys while circuit breakers fail closed on high-severity categories to protect safety invariants.',
+      'Overlapping 2k-token chunking adds ~15% redundant GPU compute trade-off, mitigated by bounded micro-batching and early abort.',
     );
     await page.getByTestId('check-probe-1').click();
     await expect(page.getByTestId('probe-feedback-1')).toBeVisible();
+
+    const finishBtn = page.getByTestId('finish-design-studio-btn');
+    expect(
+      await finishBtn.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+      'finish-design-studio-btn label must not overflow its button box',
+    ).toBe(true);
 
     if (isMobileProject) {
       await expectNoHorizontalOverflow(page);
     }
 
     // Phase 3: Step-by-Step Progressive Reference Architecture + Whiteboard Diff + Python APIs + Drills
-    await page.getByTestId('finish-design-studio-btn').click();
+    await finishBtn.click();
 
     const progArch = page.getByTestId('progressive-architecture');
     await expect(progArch).toBeVisible();
