@@ -276,7 +276,7 @@ describe('designInterviewer', () => {
     const day1 = await loadDayModule(1);
     const day30 = await loadDayModule(30);
     expect(day1.coding.title).toBe('In-Memory KV Store: Basic CRUD & Prefix Scan');
-    expect(day30.design.title).toBe('Unified Safeguards Evals & Enforcement Platform');
+    expect(day30.design.title).toBe('Unified Safeguards Evaluation & Enforcement Platform');
 
     // Simulate DesignSession passing transcript with candidateTurn already appended on turn 1
     const msg = 'Peak is 120k RPS with 25ms p99 latency budget.';

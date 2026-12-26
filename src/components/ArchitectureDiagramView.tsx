@@ -26,7 +26,7 @@ const TIER_ORDER: readonly TierKey[] = ['edge', 'core', 'async', 'store'];
 
 const TIER_THEMES: Record<TierKey, TierTheme> = {
   edge: {
-    label: 'EDGE & INGRESS',
+    label: 'FRONT DOOR & LIMITS',
     bandFill: '#FDF6F2',
     bandStroke: '#F0D5C8',
     pillFill: '#FFFFFF',
@@ -34,7 +34,7 @@ const TIER_THEMES: Record<TierKey, TierTheme> = {
     accent: '#C85A32',
   },
   core: {
-    label: 'CORE SERVICES',
+    label: 'CORE WORK',
     bandFill: '#F6F7F9',
     bandStroke: '#DCE1E8',
     pillFill: '#FFFFFF',
@@ -42,7 +42,7 @@ const TIER_THEMES: Record<TierKey, TierTheme> = {
     accent: '#2C3E50',
   },
   async: {
-    label: 'ASYNC & STREAMING',
+    label: 'BACKGROUND PIPELINES',
     bandFill: '#FCF9EE',
     bandStroke: '#EBE0BD',
     pillFill: '#FFFFFF',
@@ -50,7 +50,7 @@ const TIER_THEMES: Record<TierKey, TierTheme> = {
     accent: '#9C640E',
   },
   store: {
-    label: 'STORAGE & STATE',
+    label: 'MEMORY & STORAGE',
     bandFill: '#F1F9F5',
     bandStroke: '#CDE5D9',
     pillFill: '#FFFFFF',

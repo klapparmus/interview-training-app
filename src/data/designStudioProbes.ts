@@ -30,2101 +30,2101 @@ export const CURATED_DESIGN_PROBES: Record<
   1: [
     {
       badge: 'Deep Dive 1 • Core Trade-Off',
-      title: 'Cache Poisoning & Instant Policy Rollout',
+      title: 'Keeping Cached Decisions Fresh After Rule Updates',
       scenario:
-        'Your safety pre-filter caches prompt decisions in Redis to save GPU capacity at 120k RPS, while safety policy bundles roll out globally within 60 seconds.',
+        'Your safety pre-filter remembers recent prompt decisions in a fast shared memory cache to save expensive AI scoring at 120,000 requests per second, while safety rules can change globally within 60 seconds.',
       prompt:
-        'How should your decision cache prevent stale ALLOWs after a policy update without triggering a thundering herd against GPU classifiers?',
+        'How should the shared cache avoid serving outdated "allow" decisions after a rule update without wiping the whole cache and overloading the AI scorers?',
       strong: {
         id: 'opt-strong',
         label:
-          'Key the decision cache by (policy_version, prompt_sha256) so new policy versions immediately bypass stale entries without expensive cluster-wide cache purges.',
+          'Include both the current rule version and a fingerprint of the prompt in every cache lookup key, so new rule versions automatically ignore old entries while old ones expire on their own.',
         explanation:
-          'Staff+ choice: versioned keys give instant, zero-downtime policy invalidation while old entries expire naturally via short TTL.',
+          'This works cleanly because every server switches to the new rule version instantly with zero stale approvals, and there is no sudden spike from wiping the whole cache at once.',
       },
       distractors: [
         {
           id: 'opt-flat-ttl',
           label:
-            'Key Redis purely by prompt_sha256 with a 30-minute TTL and run a manual FLUSHALL across cache shards whenever a new safety bundle ships.',
+            'Look up cached results using only the prompt fingerprint for 30 minutes, and manually wipe the entire cache whenever a new safety rule goes live.',
           explanation:
-            'Leaves a stale-ALLOW window before flush and slams GPU classifier pools with a simultaneous 100% cache-miss storm.',
+            'Until the wipe finishes, outdated approvals slip through—and wiping everything at once forces every request straight into the AI scorers at the exact same moment.',
         },
         {
           id: 'opt-no-cache',
           label:
-            'Remove Redis decision caching entirely and run every incoming prompt synchronously through the GPU classifier so decisions are always fresh.',
+            'Remove the shared cache completely and send every incoming prompt straight to the AI safety scorer so every check is always fresh.',
           explanation:
-            'Burns massive GPU capacity on repeated jailbreak templates and blows past the 25ms p99 latency budget during bursts.',
+            'Re-scoring identical spam and repeated attack prompts wastes huge GPU capacity and pushes response times past your speed target during bursts.',
         },
       ],
-      expectedKeywords: ['policy_version', 'prompt_sha256', 'ttl', 'cache', 'invalidate', 'shadow', 'warm'],
+      expectedKeywords: ['version', 'fingerprint', 'hash', 'cache', 'expire', 'old', 'stale', 'warm'],
       staffPrinciple:
-        'Cache poisoning protection: key decision cache by `(policy_version, prompt_sha256)` so a new policy version immediately invalidates stale ALLOWs without expensive cache purges.',
+        'Include both the rule version and the prompt fingerprint in the cache key so rule updates take effect immediately without wiping the cache and causing a traffic spike.',
     },
     {
-      badge: 'Deep Dive 2 • Anthropic Constraint Pivot',
-      title: 'Overlapping Chunking vs. Latency',
+      badge: 'Deep Dive 2 • Real-World Twist',
+      title: 'Catching Hidden Harm Inside Very Long Prompts',
       scenario:
-        'An attacker sends 100k-token prompts padded with benign text to push a harmful payload past your safety classifier’s 4k-token context window.',
+        'An attacker sends a 100,000-word prompt padded with harmless text to hide a harmful request far past your fast safety scorer’s 4,000-token window.',
       prompt:
-        'How do you inspect 100k-token prompts reliably without letting attackers hide payloads at token 50,000 or blowing your p99 latency budget?',
+        'How should you scan very long prompts so attackers cannot hide harmful instructions in the middle while still keeping responses fast?',
       strong: {
         id: 'opt-strong',
         label:
-          'Split prompts longer than 4k tokens into overlapping 2k-token windows (256-token overlap) scored in parallel within one micro-batch and short-circuit on high-confidence blocks.',
+          'Split long prompts into smaller overlapping windows (so nothing gets cut across a boundary), score those windows in parallel as one batch, and stop immediately if any window flags high risk.',
         explanation:
-          'Staff+ choice: parallel micro-batched windows catch hidden payloads at any offset while overlap prevents splitting harmful instructions across boundaries.',
+          'Parallel overlapping windows inspect the entire prompt in roughly the time of a single check, and overlap prevents attackers from hiding a phrase across the seam between two slices.',
       },
       distractors: [
         {
           id: 'opt-truncate-head',
           label:
-            'Score only the first 2k and final 2k tokens of long prompts so every request fits inside a single 4k classifier forward pass.',
+            'Scan only the beginning and the very end of long prompts so every check fits inside a single fast pass.',
           explanation:
-            'Trivially bypassed: attackers simply sandwich harmful instructions in the middle of benign padding.',
+            'Easy to bypass: an attacker simply puts harmless text at the start and end and hides the harmful request in the middle.',
         },
         {
           id: 'opt-sequential-chunks',
           label:
-            'Process each 4k window sequentially on one worker thread and skip deeper classification whenever prompt length exceeds 32k tokens.',
+            'Check each slice one after another on a single worker, and skip deep scanning completely whenever a prompt is unusually long.',
           explanation:
-            'Sequential chunking multiplies latency 25x and skipping >32k prompts creates an open bypass for long-context attacks.',
+            'Checking slices one by one makes long prompts painfully slow, and skipping very long prompts hands attackers an obvious loophole.',
         },
       ],
-      expectedKeywords: ['overlap', 'chunk', 'window', 'parallel', 'micro-batch', 'short-circuit', 'latency'],
+      expectedKeywords: ['overlap', 'split', 'window', 'chunk', 'parallel', 'batch', 'stop', 'fast'],
       staffPrinciple:
-        'Overlapping chunking vs latency: split >4k-token prompts into 2k-token windows (256-token overlap) scored in parallel within one micro-batch so attackers cannot hide payloads at token 50,000.',
+        'Split long prompts into overlapping slices scored in parallel as one batch, stopping early on a clear block so hidden payloads cannot slip through and wait times stay short.',
     },
   ],
   2: [
     {
       badge: 'Deep Dive 1 • Core Trade-Off',
-      title: 'Small-Object Metadata Explosion',
+      title: 'Preventing Millions of Tiny Files From Overloading the Index',
       scenario:
-        'Eval datasets contain hundreds of millions of 100KB prompt/transcript files alongside 500GB model checkpoints inside one immutable object store.',
+        'Your file store holds hundreds of millions of tiny 100 KB test files alongside giant 500 GB AI model checkpoints.',
       prompt:
-        'How should your storage engine prevent billions of tiny 100KB eval artifacts from exhausting metadata DB RAM and IOPS?',
+        'How should the storage layer keep hundreds of millions of tiny test files from filling up the catalog database’s memory and slowing down lookups?',
       strong: {
         id: 'opt-strong',
         label:
-          'Pack 100KB eval artifacts into immutable 64MB packfiles with an embedded offset index so one manifest entry tracks hundreds of small files.',
+          'Bundle hundreds of tiny files together into larger read-only 64 MB archive packs with a small built-in table of contents, so the catalog database only tracks one entry per pack.',
         explanation:
-          'Staff+ choice: packfiles slash metadata rows by ~600x and turn random small reads into sequential range fetches.',
+          'Packing small files shrinks catalog entries by roughly 600x and turns slow scattered disk reads into fast sequential reads.',
       },
       distractors: [
         {
           id: 'opt-row-per-file',
           label:
-            'Store a dedicated relational metadata row and separate erasure-coded stripe for every individual 100KB prompt file.',
+            'Store a separate database row and separate split storage block for every single 100 KB test file.',
           explanation:
-            'Explodes metadata index size by 600x and creates extreme small-block write amplification across storage nodes.',
+            'Creates hundreds of millions of catalog rows that bloat index memory and cause heavy storage overhead for tiny writes.',
         },
         {
           id: 'opt-single-tar-rewrite',
           label:
-            'Merge the entire multi-terabyte eval bucket into one mutable tarball and rewrite it in place whenever researchers add new eval cases.',
+            'Combine the entire multi-terabyte dataset into one editable archive file and rewrite it whenever researchers add new test cases.',
           explanation:
-            'Rewriting multi-terabyte archives on every insert destroys write throughput and breaks immutable version lineage.',
+            'Rewriting terabytes on every small addition destroys upload speed and breaks clean version history.',
         },
       ],
-      expectedKeywords: ['packfile', '64mb', 'offset', 'index', 'metadata', 'manifest', 'compaction'],
+      expectedKeywords: ['pack', 'bundle', 'archive', '64', 'index', 'catalog', 'metadata', 'small'],
       staffPrinciple:
-        'Small-object metadata explosion: packing 100KB eval files into 64MB packfiles with an embedded offset index cuts metadata rows by 600x.',
+        'Bundle small files into larger immutable archive packs with an internal offset index so the catalog stays tiny and reads stay fast.',
     },
     {
-      badge: 'Deep Dive 2 • Anthropic Constraint Pivot',
-      title: 'Structural Train/Eval Contamination Defense',
+      badge: 'Deep Dive 2 • Real-World Twist',
+      title: 'Stopping Training Jobs From Reading Secret Test Sets',
       scenario:
-        'An engineer accidentally submits a pre-training job pointing at the holdout red-team evaluation bucket.',
+        'An engineer accidentally points a model training job at the folder containing secret safety evaluation tests.',
       prompt:
-        'Which architectural safeguard guarantees training clusters can never accidentally read or memorize holdout evaluation datasets?',
+        'What storage safeguard makes it impossible for a training job to accidentally read or memorize secret evaluation files?',
       strong: {
         id: 'opt-strong',
         label:
-          'Encrypt holdout eval buckets with dedicated KMS keys whose key policy explicitly denies training-cluster IAM roles and isolates them in a separate account/VPC.',
+          'Keep secret test files in an isolated account and lock them with dedicated encryption keys whose access policy explicitly blocks all training accounts from decrypting them.',
         explanation:
-          'Staff+ choice: cryptographic KMS + IAM denial enforces an unbypassable structural wall even if a job config points to the wrong URI.',
+          'Locking secret test data behind its own encryption key and explicit deny rule stops accidental leaks even when someone pastes the wrong folder path.',
       },
       distractors: [
         {
           id: 'opt-naming-convention',
           label:
-            'Keep holdout evals in the shared training bucket under a /do-not-train/ prefix and enforce a client-side regex filter inside the data loader.',
+            'Keep secret test files in the same storage area under a folder named "do-not-train" and ask training scripts to skip that folder name.',
           explanation:
-            'A single script bug, wildcard glob, or custom loader bypasses client-side prefix checks and silently contaminates the model.',
+            'A single script bug, wildcard path, or new data loader can ignore a folder-name check and silently taint an expensive training run.',
         },
         {
           id: 'opt-post-audit-only',
           label:
-            'Allow shared read access across all research buckets to keep tooling fast and run a weekly access-log audit script to detect unauthorized reads.',
+            'Allow shared read access everywhere so researchers move faster, and run a weekly script to see if a training job read a test folder.',
           explanation:
-            'Detecting contamination a week later is too late after millions of dollars of GPU pre-training have already ingested the holdout set.',
+            'Finding out a week later is too late—by then the model has already trained on the secret tests, making future safety scores unreliable.',
         },
       ],
-      expectedKeywords: ['kms', 'iam', 'deny', 'holdout', 'contamination', 'encrypt', 'isolation'],
+      expectedKeywords: ['encrypt', 'key', 'deny', 'block', 'isolat', 'separate', 'account', 'secret'],
       staffPrinciple:
-        'Contamination prevention: holdout eval datasets use dedicated KMS keys whose policy explicitly denies training-cluster IAM roles.',
+        'Protect holdout test sets with separate storage boundaries and dedicated encryption keys that explicitly deny training accounts, rather than relying on folder naming rules.',
     },
   ],
   3: [
     {
       badge: 'Deep Dive 1 • Core Trade-Off',
-      title: 'Push vs. Pull Telemetry Ingestion',
+      title: 'Collecting Health Metrics From Long-Running vs. Short-Lived Jobs',
       scenario:
-        'Your safety observability platform monitors both always-on API gateways and short-lived 20-second batch evaluation containers.',
+        'Your monitoring system tracks both always-on front-door servers and short 20-second safety test jobs that shut down as soon as they finish.',
       prompt:
-        'How should you balance Pull scraping vs. Push ingestion across long-lived gateways and ephemeral eval jobs?',
+        'How should your monitoring system collect numbers cleanly from both always-on servers and short-lived jobs without losing data or wasting compute?',
       strong: {
         id: 'opt-strong',
         label:
-          'Use Pull scraping for always-on gateways (clean service discovery and natural backpressure) paired with a Push gateway for short-lived eval jobs that exit before a scrape tick.',
+          'Have the monitor pull health numbers on a schedule from always-on servers (for clean load control), and give short-lived jobs a small collector endpoint they can push their final numbers to before exiting.',
         explanation:
-          'Staff+ choice: hybrid collection prevents blind spots on ephemeral jobs while keeping steady-state gateway scraping resilient.',
+          'Pulling from steady servers prevents metric floods during traffic bursts, while letting short jobs push on exit ensures their results are never missed.',
       },
       distractors: [
         {
           id: 'opt-pull-only',
           label:
-            'Enforce strict 60-second Pull scraping across every workload and ask short-lived eval containers to sleep for 90 seconds after finishing so Prometheus can scrape them.',
+            'Only pull numbers every 60 seconds and make every short-lived test container sit idle for 90 seconds after finishing so the monitor has time to visit it.',
           explanation:
-            'Idling thousands of expensive GPU eval containers just to wait for a scrape tick wastes huge compute budgets.',
+            'Keeping thousands of expensive GPU containers sitting idle just to wait for a health check wastes massive compute budgets.',
         },
         {
           id: 'opt-push-raw-unbounded',
           label:
-            'Have every gateway and worker push raw per-request metrics synchronously over HTTP to the TSDB on every API call with no buffering.',
+            'Have every server send a direct network request to the metrics database on every single user request with no local batching.',
           explanation:
-            'Couples gateway tail latency to telemetry storage and lets traffic bursts flood and DDoS your own monitoring cluster.',
+            'Slows down live user requests whenever monitoring lags and lets traffic bursts flood your own monitoring servers.',
         },
       ],
-      expectedKeywords: ['pull', 'push', 'ephemeral', 'scrape', 'backpressure', 'gateway', 'buffer'],
+      expectedKeywords: ['pull', 'push', 'short', 'batch', 'schedule', 'collector', 'buffer'],
       staffPrinciple:
-        'Push vs Pull: pull simplifies service discovery and natural backpressure for gateways; push is essential for ephemeral eval jobs that terminate before a scrape tick.',
+        'Pull metrics on a schedule from always-on servers to control load, and provide a push receiver for short-lived batch jobs so their final numbers are never lost.',
     },
     {
-      badge: 'Deep Dive 2 • Anthropic Constraint Pivot',
-      title: 'Mix-Shift vs. Real Classifier Regression',
+      badge: 'Deep Dive 2 • Real-World Twist',
+      title: 'Telling Customer Traffic Shifts Apart From a Broken Safety Filter',
       scenario:
-        'At 2 AM a new customer sends 50% adversarial red-team traffic, tripling the global refusal rate even though the classifier did not regress.',
+        'At 2 AM a customer runs a huge red-team security test, tripling the overall block rate even though your safety filter did not actually break.',
       prompt:
-        'How do you distinguish customer traffic mix-shift from a genuine safety classifier regression before paging on-call?',
+        'How should your alerting system tell the difference between unusual customer traffic and a real bug in the safety filter before waking up on-call?',
       strong: {
         id: 'opt-strong',
         label:
-          'Pair live-traffic refusal alerts with a constant 100 RPS synthetic golden canary probe (fixed benign and harmful prompts) so real regressions stand out immediately from mix-shift.',
+          'Pair live-traffic alerts with a steady stream of fixed test prompts (known safe and known unsafe examples) sent continuously, so real filter regressions stand out immediately from customer traffic swings.',
         explanation:
-          'Staff+ choice: a stationary synthetic probe isolates model/policy behavior from unpredictable customer traffic swings.',
+          'Because the fixed test stream never changes its mix, any sudden jump in wrong blocks or misses proves the filter itself changed—not the customers.',
       },
       distractors: [
         {
           id: 'opt-raise-threshold',
           label:
-            'Raise the global refusal alert threshold from 2% to 15% across all regions so red-team bursts stop waking on-call engineers.',
+            'Raise the global block-rate alarm limit from 2% to 15% everywhere so customer security tests stop triggering pages.',
           explanation:
-            'Masks genuine mass false-refusal outages (e.g., 8% of benign users blocked) until customers report them manually.',
+            'Hides genuine outages where a bad update accidentally blocks 8% of normal everyday users.',
         },
         {
           id: 'opt-request-id-tag',
           label:
-            'Attach raw request_id and user_id as TSDB metric labels on every refusal counter so alert queries can inspect individual traffic patterns.',
+            'Tag every metric counter with each unique request ID and user ID so alerts can inspect every single call individually.',
           explanation:
-            'High-cardinality labels explode active time series into the billions and crash TSDB memory before any alert fires.',
+            'Creating millions of unique metric labels exhausts monitoring memory and crashes the metrics database before any alert can run.',
         },
       ],
-      expectedKeywords: ['canary', 'synthetic', 'golden', 'mix-shift', 'stationary', 'benign', 'regression'],
+      expectedKeywords: ['fixed', 'test', 'canary', 'probe', 'known', 'safe', 'mix', 'steady'],
       staffPrinciple:
-        'Mix-shift vs real regression: pair live traffic refusal alerts with a constant 100 RPS synthetic golden canary probe (fixed benign + harmful prompts) so customer traffic shifts never trigger false classifier pages.',
+        'Run a steady, fixed set of known-safe and known-harmful test prompts alongside live alerts so traffic mix changes never masquerade as a broken safety filter.',
     },
   ],
   4: [
     {
       badge: 'Deep Dive 1 • Core Trade-Off',
-      title: 'Automated LLM Grader Calibration',
+      title: 'Verifying That Automated Safety Graders Are Still Accurate',
       scenario:
-        'Your release-gating harness uses automated LLM-as-a-judge graders to score 250M tokens of safety rollouts before production launch.',
+        'Your release gate relies on automated AI graders to score huge batches of model responses before approving a launch.',
       prompt:
-        'How do you prove an automated LLM grader has not silently lost recall or drifted on a new model’s refusal style before trusting a green launch gate?',
+        'How do you verify that an automated grader has not quietly started missing unsafe replies or misreading a new model’s wording before trusting a green launch check?',
       strong: {
         id: 'opt-strong',
         label:
-          'Inject a gold human-labeled anchor slice into every gate run; if Cohen’s kappa drops below 0.85 or JSON parse errors exceed 1%, fail closed as CALIBRATION_ERROR.',
+          'Mix a hidden set of human-graded reference examples into every release run; if the automated grader disagrees with humans too often or returns unreadable outputs above 1%, stop the release automatically.',
         explanation:
-          'Staff+ choice: inline human calibration anchors catch silent grader drift or refusal-style blind spots before approving a release.',
+          'Embedding human-checked anchor cases inside every run catches silent grader drift right away and stops a broken grader from approving an unsafe launch.',
       },
       distractors: [
         {
           id: 'opt-self-grade-only',
           label:
-            'Use the candidate checkpoint itself to grade its own safety transcripts and automatically pass any run whose average score exceeds 95%.',
+            'Let the new model being tested grade its own safety answers and pass the release automatically whenever the average score is over 95%.',
           explanation:
-            'Correlated self-grading hides shared blind spots and lets verbose or sycophantic outputs pass unchecked.',
+            'A model grading itself shares the exact same blind spots, letting polite or subtly unsafe answers slip through unchecked.',
         },
         {
           id: 'opt-ignore-parse-fails',
           label:
-            'Skip malformed grader JSON outputs and compute safety pass rates strictly over the subset of transcripts that parsed cleanly.',
+            'Drop any grader replies that come back in broken format and calculate the safety pass rate only over the replies that formatted cleanly.',
           explanation:
-            'Extreme-harm transcripts most often trigger grader refusals or malformed output—dropping them artificially inflates safety scores.',
+            'Extreme harmful content is the most likely case to confuse a grader—dropping those cases hides the worst failures and makes safety look artificially high.',
         },
       ],
-      expectedKeywords: ['kappa', 'gold', 'human', 'anchor', 'calibration', 'fail-closed', 'parse'],
+      expectedKeywords: ['human', 'anchor', 'reference', 'agree', 'stop', 'block', 'format', 'drift'],
       staffPrinciple:
-        "Grader reliability: every gate injects a gold human anchor slice; if Cohen's kappa drops below 0.85 or parse failures exceed 1%, the gate fails closed as `CALIBRATION_ERROR`.",
+        'Mix human-verified anchor examples into every automated grading run and halt the release if human agreement drops or formatting errors spike.',
     },
     {
-      badge: 'Deep Dive 2 • Anthropic Constraint Pivot',
-      title: 'Decoupling Rollouts from Grading',
+      badge: 'Deep Dive 2 • Real-World Twist',
+      title: 'Re-Grading Fast Without Re-Running Expensive Model Generation',
       scenario:
-        'A safety researcher discovers an urgent zero-day jailbreak 4 hours before launch and needs a brand-new custom grader run across the release suite.',
+        'Four hours before launch, a safety researcher discovers a brand-new attack pattern and needs a new grader run across the entire release test suite.',
       prompt:
-        'Which orchestration architecture lets researchers re-score the candidate checkpoint with the new grader in minutes instead of re-running a 3-hour GPU rollout?',
+        'How should your test runner be structured so researchers can run the new grader in minutes instead of waiting 3 hours to regenerate every model answer?',
       strong: {
         id: 'opt-strong',
         label:
-          'Decouple rollout generation from grading as separate DAG stages backed by content-addressed cached transcripts so new graders re-score saved outputs without re-running frontier GPU inference.',
+          'Split answer generation and safety grading into two separate stages that save generated transcripts by content fingerprint, so new graders simply re-score the saved transcripts without re-running the big model.',
         explanation:
-          'Staff+ choice: cached immutable rollouts turn a 3-hour frontier inference rerun into a fast, cheap re-grading pass.',
+          'Separating generation from grading turns a multi-hour GPU rerun into a fast, inexpensive re-scoring pass over already saved answers.',
       },
       distractors: [
         {
           id: 'opt-coupled-monolith',
           label:
-            'Run generation and grading inside one tightly coupled worker loop that discards raw transcripts after emitting the final scalar pass rate.',
+            'Generate answers and grade them inside one combined job that throws away the raw transcripts after saving only the final pass percentage.',
           explanation:
-            'Forces a full 3-hour GPU regeneration for every minor grader tweak and destroys audit provenance.',
+            'Forces a full 3-hour regeneration every time anyone tweaks a grading rule and wipes out the audit trail needed for launch reviews.',
         },
         {
           id: 'opt-skip-new-grader',
           label:
-            'Waive the new zero-day grader for tonight’s launch and schedule it asynchronously for next week’s post-launch audit.',
+            'Skip the new attack check for tonight’s launch and run it sometime next week after users already have access.',
           explanation:
-            'Violates fail-closed safety gating and ships a known zero-day vulnerability directly to production.',
+            'Ships a known safety flaw directly to production instead of checking it before launch.',
         },
       ],
-      expectedKeywords: ['decoupl', 'rollout', 'transcript', 'cache', 'dag', 're-score', 'content-addressed'],
+      expectedKeywords: ['split', 'separate', 'save', 'transcript', 'reuse', 're-score', 'cache', 'stage'],
       staffPrinciple:
-        'Decoupling rollouts from grading lets researchers re-score saved transcripts with an improved grader in minutes without re-running expensive frontier GPU inference.',
+        'Keep model generation and safety grading as separate stages with saved transcripts so new grading rules can re-score results in minutes.',
     },
   ],
   5: [
     {
       badge: 'Deep Dive 1 • Core Trade-Off',
-      title: 'Priority Lanes vs. Head-of-Line Blocking',
+      title: 'Keeping Urgent Safety Actions Out of Spam Backlogs',
       scenario:
-        'Automated CSAM/CBRN enforcement and bulk low-priority spam analytics share the same moderation event streaming infrastructure at 400 MB/s.',
+        'Urgent high-severity safety bans and huge volumes of low-priority spam events share the same background event pipeline.',
       prompt:
-        'How do you prevent a 10M-event spam spike or slow human-review consumer from delaying real-time high-severity safety enforcement?',
+        'How do you stop a 10-million-event spam wave or a slow human-review queue from delaying urgent safety bans?',
       strong: {
         id: 'opt-strong',
         label:
-          'Split critical enforcement and standard moderation into separate Kafka topics (mod.events.critical vs. mod.events.standard) with dedicated consumer groups and broker quotas.',
+          'Separate urgent safety events and routine moderation events into dedicated lanes (separate queues with their own worker pools), so urgent bans always jump straight to the front.',
         explanation:
-          'Staff+ choice: physical topic isolation eliminates head-of-line blocking so critical bans execute in milliseconds even during spam floods.',
+          'Physical lane separation ensures a giant backlog of routine spam can never block or slow down urgent safety enforcement.',
       },
       distractors: [
         {
           id: 'opt-single-topic-sort',
           label:
-            'Publish all moderation events into one unified topic and let each enforcement worker buffer 100k messages in RAM to sort by severity before processing.',
+            'Send every event into one shared queue and have each worker hold 100,000 events in memory to sort them by urgency before acting.',
           explanation:
-            'Still suffers severe head-of-line lag during bursts and risks losing buffered in-memory events on worker crashes.',
+            'Urgent events still wait behind millions of earlier spam items in the queue, and holding huge batches in memory risks losing them if a worker crashes.',
         },
         {
           id: 'opt-sync-http-fanout',
           label:
-            'Remove the message broker on critical paths and fan out synchronous HTTP webhooks directly from the gateway to every downstream moderation service.',
+            'Skip the background queue for urgent events and make the front-door server call every downstream safety service directly before replying to the user.',
           explanation:
-            'One slow downstream reviewer service stalls API gateways globally and drops events whenever a consumer restarts.',
+            'If one downstream service slows down or restarts, every front-door server stalls and urgent alerts get dropped.',
         },
       ],
-      expectedKeywords: ['priority', 'topic', 'isolat', 'critical', 'backlog', 'consumer', 'quota'],
+      expectedKeywords: ['separate', 'lane', 'priority', 'dedicated', 'queue', 'backlog', 'urgent'],
       staffPrinciple:
-        'Priority lanes: split `mod.events.critical` and `mod.events.standard` into separate topics so high-severity CSAM/CBRN enforcement never sits behind a 10M-event spam backlog.',
+        'Put urgent safety actions in a dedicated queue with its own workers so routine spam backlogs never block critical enforcement.',
     },
     {
-      badge: 'Deep Dive 2 • Anthropic Constraint Pivot',
-      title: 'Hot-Partition Botnet Flood Mitigation',
+      badge: 'Deep Dive 2 • Real-World Twist',
+      title: 'Handling One Compromised Account Flooding a Single Lane',
       scenario:
-        'One compromised botnet account generates 30% of all moderation events for 10 minutes, saturating the single Kafka partition keyed by account_id.',
+        'One hijacked account suddenly sends 30% of all moderation events for 10 minutes, overloading the single ordered queue slice assigned to that account.',
       prompt:
-        'How do you stop a single-account flood from melting one broker partition while still preserving per-account ordering for healthy accounts?',
+        'How do you stop one flooded account from overloading its queue slice without breaking event order for healthy accounts?',
       strong: {
         id: 'opt-strong',
         label:
-          'Detect single-account floods at the producer gateway and rate-cap or coalesce duplicate moderation alerts per account before publishing to the broker.',
+          'Detect single-account floods at the sender side and cap or combine duplicate alerts for that noisy account before they ever enter the queue.',
         explanation:
-          'Staff+ choice: edge coalescing protects the partition from unbounded duplicate spam while preserving strict ordering for the account’s real state transitions.',
+          'Trimming duplicate noise at the entrance protects the queue slice while keeping strict event order intact for every real account change.',
       },
       distractors: [
         {
           id: 'opt-random-partition',
           label:
-            'Switch from account_id partitioning to random round-robin partitioning across all brokers so every moderation event spreads evenly.',
+            'Stop grouping events by account ID and scatter every event randomly across all queue slices so load stays even.',
           explanation:
-            'Breaks per-account ordering, allowing an older ALLOW or REVOKE event to overwrite a newer BAN out of sequence.',
+            'Breaks per-account ordering, which means an older "unban" event could run after a newer "ban" event and silently undo enforcement.',
         },
         {
           id: 'opt-auto-repartition',
           label:
-            'Dynamically double the Kafka topic partition count mid-incident so the botnet account hashes onto a fresh broker.',
+            'Double the number of queue slices in the middle of the flood so the noisy account hashes somewhere else.',
           explanation:
-            'Changing partition counts triggers a stop-the-world consumer rebalance and remaps keys across partitions, breaking ordering guarantees.',
+            'Reshuffling slices mid-flight pauses workers and remaps active accounts across slices, scrambling event order right during an incident.',
         },
       ],
-      expectedKeywords: ['hot', 'partition', 'coalesc', 'rate-cap', 'producer', 'order', 'account_id'],
+      expectedKeywords: ['cap', 'combine', 'coalesce', 'sender', 'duplicate', 'order', 'flood', 'noisy'],
       staffPrinciple:
-        'Hot partition mitigation: detect single-account floods at the producer gateway and rate-cap/coalesce duplicate alerts before hitting the broker.',
+        'Detect noisy single-account floods at the producer and combine or cap duplicate alerts before queueing so per-account ordering stays intact without overloading one slice.',
     },
   ],
   6: [
     {
       badge: 'Deep Dive 1 • Core Trade-Off',
-      title: 'Monotonic Version Guard Against Out-of-Order Retries',
+      title: 'Stopping Out-of-Order Retries From Undoing an Appeal',
       scenario:
-        'Enforcement ledger updates replicate via CDC/Kafka to global Redis edge caches where network retries can deliver events out of sequence.',
+        'Account ban and unban records copy from the main ledger out to fast regional caches, where network retries can deliver older messages late.',
       prompt:
-        'How do you guarantee a delayed Kafka redelivery of an older BAN event can never overwrite a newer appeal REVOKE in edge caches?',
+        'How do you make sure a delayed retry of an older "ban" message can never overwrite a newer "unban" decision in regional caches?',
       strong: {
         id: 'opt-strong',
         label:
-          'Attach a monotonically increasing ledger version to every standing update and execute an atomic Redis Lua script that writes only if incoming.version > current.version.',
+          'Give every account change a strictly increasing version number and check atomically inside the cache that an incoming update is only saved if its version is newer than the stored version.',
         explanation:
-          'Staff+ choice: atomic version-fenced writes make edge cache projection idempotent and immune to out-of-order redelivery.',
+          'Checking a strictly increasing version number in one atomic step guarantees stale retries are ignored every time, even across slow or flaky networks.',
       },
       distractors: [
         {
           id: 'opt-wall-clock-lww',
           label:
-            'Compare producer wall-clock timestamps in application code before writing to Redis and keep whichever timestamp looks newer.',
+            'Compare the sender servers’ clock timestamps in app code and overwrite the cache whenever the incoming timestamp looks newer.',
           explanation:
-            'Clock skew across distributed workers plus non-atomic read-then-write races still allow stale events to resurrect revoked bans.',
+            'Clocks on different servers drift by milliseconds or seconds, and non-atomic checks still allow race conditions that bring back revoked bans.',
         },
         {
           id: 'opt-delete-row-appeal',
           label:
-            'Delete the original ban row from PostgreSQL on appeal and clear the account key from Redis so no stale ban remains.',
+            'Delete the original ban row from the main database when someone wins an appeal and delete the entry from the cache.',
           explanation:
-            'Destroys audit history and still lets an in-flight delayed Kafka BAN message recreate the deleted Redis key seconds later.',
+            'Erases the permanent audit history—and a delayed copy of the old ban message still in transit can recreate the deleted cache entry seconds later.',
         },
       ],
-      expectedKeywords: ['monotonic', 'version', 'lua', 'atomic', 'idempotent', 'out-of-order', 'fence'],
+      expectedKeywords: ['version', 'increasing', 'newer', 'atomic', 'stale', 'order', 'retry'],
       staffPrinciple:
-        'Monotonic version guard: Redis Lua checks `if incoming.version > current.version` so out-of-order Kafka redelivery can never resurrect a revoked ban.',
+        'Attach a strictly increasing version number to every account decision and apply updates atomically only when the incoming version is newer.',
     },
     {
-      badge: 'Deep Dive 2 • Anthropic Constraint Pivot',
-      title: 'Velocity Circuit Breaker on Automated Bans',
+      badge: 'Deep Dive 2 • Real-World Twist',
+      title: 'Stopping a Buggy Filter From Banning 10,000 Customers',
       scenario:
-        'A newly deployed automated abuse classifier has a threshold bug and suddenly tries to ban 10,000 benign enterprise accounts within 2 minutes.',
+        'A freshly updated abuse rule has a bug and suddenly tries to ban 10,000 legitimate business accounts in 2 minutes.',
       prompt:
-        'Which ledger safeguard stops a buggy classifier from locking out 10,000 paying customers while keeping normal high-confidence enforcement running?',
+        'What built-in safety brake stops a buggy rule from locking out thousands of real customers while keeping other healthy safety rules working?',
       strong: {
         id: 'opt-strong',
         label:
-          'Enforce a per-rule_version velocity circuit breaker (e.g., 5x 7-day baseline per minute) that automatically parks excess actions in PENDING_HUMAN_APPROVAL.',
+          'Put a speed limit (safety brake) on automated bans per rule version—for example, capping automatic bans at 5x normal volume and holding anything above that for a human check.',
         explanation:
-          'Staff+ choice: capping blast radius per rule version contains faulty rollouts immediately without turning off other healthy safety rules.',
+          'Capping how fast any single rule version can ban accounts contains a bad rollout immediately without shutting down the rest of your safety system.',
       },
       distractors: [
         {
           id: 'opt-delay-all-bans',
           label:
-            'Put every automated moderation action behind a mandatory 24-hour cooling-off delay before updating edge caches.',
+            'Hold every automated safety ban for a mandatory 24-hour waiting period before enforcing it at the front door.',
           explanation:
-            'Lets active automated attacks and severe abuse run unchecked for a full day before enforcement takes effect.',
+            'Lets active attacks and severe misuse run completely unchecked for an entire day.',
         },
         {
           id: 'opt-enterprise-exempt',
           label:
-            'Exempt all paid accounts from automated enforcement permanently and rely solely on post-hoc customer support tickets.',
+            'Never allow automated rules to suspend paid business accounts and wait for support emails instead.',
           explanation:
-            'Compromised enterprise API keys are prime high-throughput abuse vectors; total exemption creates a huge safety gap.',
+            'Stolen business keys have high traffic limits and are a favorite target for attackers—exempting them leaves a major safety hole.',
         },
       ],
-      expectedKeywords: ['velocity', 'circuit', 'breaker', 'rule_version', 'baseline', 'pending', 'blast'],
+      expectedKeywords: ['speed limit', 'cap', 'brake', 'circuit', 'human', 'approval', 'rule', 'normal'],
       staffPrinciple:
-        'Velocity circuit breaker: cap automated bans per rule_version per minute (e.g. 5x 7-day baseline); excess actions park in `PENDING_HUMAN_APPROVAL` so a buggy classifier cannot lock out 10,000 customers.',
+        'Cap how many accounts any single rule version can auto-ban per minute and route excess actions to human review so one bug can never cause a mass lockout.',
     },
   ],
   7: [
     {
       badge: 'Deep Dive 1 • Core Trade-Off',
-      title: 'Mercator URL Frontier: Priority vs. Politeness',
+      title: 'Crawling Important Sites First Without Hammering Any Single Website',
       scenario:
-        'Your web crawler ingests billions of pages for safety evaluation and training while respecting strict per-domain robots.txt crawl delays.',
+        'Your web crawler collects billions of pages for safety and training data while obeying each website’s polite delay rules.',
       prompt:
-        'How should the URL frontier ensure high-priority domains get crawled quickly without ever hammering a single host with parallel bursts?',
+        'How should the crawl queue make sure high-value sites get fetched promptly while never hitting one domain with dozens of simultaneous requests?',
       strong: {
         id: 'opt-strong',
         label:
-          'Use a two-stage Mercator frontier separating front-end priority queues from back-end per-host politeness queues scheduled via a min-heap of next-allowed timestamps.',
+          'Use a two-stage crawl queue: front queues rank links by importance, and back queues group links strictly one website per lane with a timer tracking when each site can next be contacted.',
         explanation:
-          'Staff+ choice: decoupling priority from per-host politeness guarantees zero starvation and strict single-connection politeness per domain.',
+          'Separating importance from politeness ensures valuable pages are never starved and no website ever gets flooded by parallel workers.',
       },
       distractors: [
         {
           id: 'opt-single-fifo',
           label:
-            'Store all discovered URLs in one global Redis FIFO list and let 1,000 crawler pods pop batches in parallel.',
+            'Put all discovered links into one giant first-in-first-out list and let 1,000 crawler workers grab batches at the same time.',
           explanation:
-            'Causes 1,000 pods to DDoS popular domains simultaneously while low-priority spider traps clog the queue ahead of key sites.',
+            'Hundreds of workers will hammer popular domains simultaneously while endless low-value calendar pages clog the queue ahead of useful sites.',
         },
         {
           id: 'opt-host-hash-only',
           label:
-            'Assign each domain statically to one crawler pod with a single unsorted queue and crawl pages strictly in discovery order.',
+            'Assign each website to one worker with a single unsorted list and crawl pages strictly in the order links were discovered.',
           explanation:
-            'Ignores URL importance so huge low-value archive pages starve fresh high-priority safety sources on the same host.',
+            'Low-value archive links discovered first will stall fresh, important pages on the same site indefinitely.',
         },
       ],
-      expectedKeywords: ['mercator', 'frontier', 'priority', 'politeness', 'heap', 'per-host', 'robots'],
+      expectedKeywords: ['two-stage', 'priority', 'importance', 'polite', 'per-site', 'timer', 'separate'],
       staffPrinciple:
-        'Mercator Frontier: decoupling priority from politeness ensures high-priority hosts never starve AND no host ever receives parallel bursts.',
+        'Separate priority queues from per-website politeness queues so important pages run first and no single host is ever hit faster than its allowed delay.',
     },
     {
-      badge: 'Deep Dive 2 • Anthropic Constraint Pivot',
-      title: 'Pre-Storage Safety & Poisoning Gate',
+      badge: 'Deep Dive 2 • Real-World Twist',
+      title: 'Blocking Hidden Attack Text Before Saving Crawled Pages',
       scenario:
-        'A crawled domain serves adversarial prompt-injection text hidden inside white-on-white CSS and invisible DOM elements to poison training data.',
+        'A website hides secret prompt-injection instructions in invisible white-on-white text to poison future AI training datasets.',
       prompt:
-        'Where and how should your crawler strip hidden prompt-injection payloads, PII, and CSAM hashes so toxic data never contaminates training lakes?',
+        'Where and how should your crawler catch hidden poisoning text, personal data, and illegal content so bad data never enters your training archive?',
       strong: {
         id: 'opt-strong',
         label:
-          'Run a mandatory pre-storage safety gate (cryptographic CSAM hash checks, PII redaction, and DOM visibility/poisoning filters) BEFORE writing any bytes to the S3 training lake.',
+          'Run a mandatory cleaning gate—checking illegal-content fingerprints, stripping personal data, and filtering invisible styled text—BEFORE writing anything to permanent storage.',
         explanation:
-          'Staff+ choice: gating before persistence ensures illegal or poisoned content never enters immutable buckets or downstream replicas.',
+          'Cleaning before saving guarantees toxic or illegal bytes never land in long-term archives or copies where they are expensive and risky to remove later.',
       },
       distractors: [
         {
           id: 'opt-raw-dump-clean-later',
           label:
-            'Write raw unparsed HTML straight into the primary S3 training bucket first and rely on downstream training jobs to strip CSS tags.',
+            'Save raw downloaded web pages directly into the permanent training archive first and ask later training scripts to filter out hidden styles.',
           explanation:
-            'Once illegal or poisoned bytes land in immutable replicated S3 lakes, downstream snapshots and mirrors become costly or impossible to purge.',
+            'Once illegal or poisoned files enter permanent replicated archives and backups, purging every copy becomes slow, error-prone, and legally risky.',
         },
         {
           id: 'opt-regex-html-only',
           label:
-            'Run a simple regex stripping <script> tags on raw HTTP responses without evaluating CSS visibility or perceptual/cryptographic hashes.',
+            'Strip only <script> tags with a simple text search without checking text visibility styles or known-harmful file fingerprints.',
           explanation:
-            'Misses white-on-white CSS text, aria-hidden poisoning, and known CSAM hashes completely.',
+            'Completely misses invisible white-on-white text, hidden page sections, and known harmful files.',
         },
       ],
-      expectedKeywords: ['pre-storage', 'csam', 'pii', 'css', 'dom', 'poison', 'before', 's3'],
+      expectedKeywords: ['before', 'saving', 'storage', 'clean', 'filter', 'hidden', 'personal', 'gate'],
       staffPrinciple:
-        'Pre-storage safety gate: running cryptographic CSAM hash checks + PII redaction + hidden-DOM poisoning filters BEFORE writing to S3 guarantees toxic material never lands in training lakes.',
+        'Filter hidden poisoning text, personal data, and known illegal content before writing to permanent storage so toxic data never enters the training archive.',
     },
   ],
   8: [
     {
       badge: 'Deep Dive 1 • Core Trade-Off',
-      title: 'Two-Stage Pre-Aggregation on Hot Keys',
+      title: 'Preventing One Huge Customer From Overloading a Counting Worker',
       scenario:
-        'A single large corporate NAT or cloud ASN emits 100x more events/sec than average accounts during real-time sliding-window abuse aggregation.',
+        'During live abuse counting, one massive corporate office network emits 100x more events per second than an average account.',
       prompt:
-        'How do you prevent a hot ASN or org key from skewing and overwhelming a single Flink shuffle task during peak traffic?',
+        'How do you stop one super-busy network or organization from overwhelming the single counting worker assigned to it?',
       strong: {
         id: 'opt-strong',
         label:
-          'Perform two-stage pre-aggregation: locally combine counts per key in 2-second mini-batches at ingestion/map tasks before shuffling partial sums to keyed aggregators.',
+          'Count in two steps: add up totals locally at each intake worker every 2 seconds first, then send only the compact partial sums to the central counter for that key.',
         explanation:
-          'Staff+ choice: local pre-aggregation collapses 50x hot-key volume before network shuffle without losing exact window counts.',
+          'Pre-combining locally shrinks network traffic by ~50x for busy keys while keeping the final totals completely accurate.',
       },
       distractors: [
         {
           id: 'opt-direct-keyby',
           label:
-            'Shuffle every raw individual API event directly via keyBy(asn) to a single stateful Flink slot and scale that worker vertically.',
+            'Forward every single raw event straight to the one worker responsible for that network and buy a bigger machine for that worker.',
           explanation:
-            'One hot ASN saturates a single worker’s network and RocksDB state IOPS while sibling workers sit idle.',
+            'One giant burst still saturates a single machine’s network and disk while neighboring workers sit mostly idle.',
         },
         {
           id: 'opt-drop-hot-keys',
           label:
-            'Randomly sample only 1% of events from high-volume ASNs at the collector before counting abuse thresholds.',
+            'Randomly keep only 1% of events from busy networks so counting stays light.',
           explanation:
-            'Heavy sampling blurs rare high-severity attacks hiding inside shared cloud ASNs and produces noisy false positives.',
+            'Heavy sampling blurs rare high-severity attacks hiding inside shared networks and makes alerts noisy.',
         },
       ],
-      expectedKeywords: ['pre-aggregat', 'two-stage', 'local', 'shuffle', 'skew', 'hot', 'combin'],
+      expectedKeywords: ['two', 'local', 'combine', 'partial', 'sum', 'before', 'shrink', 'busy'],
       staffPrinciple:
-        'Two-stage pre-aggregation: locally combining counts every 2s before shuffling across keys shrinks hot-ASN network shuffle by 50x.',
+        'Pre-aggregate counts locally every few seconds before sending compact partial totals to keyed counters so one busy sender never melts a worker.',
     },
     {
-      badge: 'Deep Dive 2 • Anthropic Constraint Pivot',
-      title: 'Multi-Dimensional Sybil Defense',
+      badge: 'Deep Dive 2 • Real-World Twist',
+      title: 'Catching 50,000 Fake Accounts That Stay Below Per-Account Limits',
       scenario:
-        'A coordinated botnet spins up 50,000 fresh free-tier accounts from one ASN, keeping every individual account strictly below per-account rate limits.',
+        'An attacker spins up 50,000 fresh free accounts from one network provider, keeping every single account safely below the per-account rate limit.',
       prompt:
-        'How should your streaming abuse pipeline detect this 50k-account Sybil wave in real time when per-account counters all look green?',
+        'How should your live counting pipeline spot this coordinated wave in seconds when every individual account looks completely normal?',
       strong: {
         id: 'opt-strong',
         label:
-          'Aggregate sliding windows simultaneously across multiple dimensions (asn, billing_fingerprint, and prompt_simhash) so coordinated low-and-slow burner waves cross aggregate thresholds together.',
+          'Track sliding-window counts across several shared clues at once—network provider, payment fingerprint, and similar prompt patterns—so coordinated waves trip the group threshold together.',
         explanation:
-          'Staff+ choice: cross-entity windowing catches distributed campaigns that evade any single per-account quota.',
+          'Counting across shared infrastructure and content patterns exposes fake-account swarms even when every individual account stays quiet.',
       },
       distractors: [
         {
           id: 'opt-tighten-account-limit',
           label:
-            'Cut per-account rate limits by 90% for all free-tier users globally until the attack subsides.',
+            'Cut the per-account rate limit by 90% for every free user worldwide until the attack stops.',
           explanation:
-            'Collateral damage breaks legitimate free-tier users while attackers simply register 10x more disposable accounts.',
+            'Hurts everyday honest users while attackers simply create even more disposable accounts.',
         },
         {
           id: 'opt-nightly-sql-join',
           label:
-            'Keep real-time Flink jobs strictly keyed by account_id and run a nightly warehouse SQL job to spot correlated ASNs.',
+            'Keep live counting strictly per account and run an overnight report once a day to look for shared networks.',
           explanation:
-            'A 24-hour detection delay lets a 50k-account botnet complete its entire abuse campaign before enforcement triggers.',
+            'Waiting until tomorrow lets a 50,000-account attack finish completely before any safeguard reacts.',
         },
       ],
-      expectedKeywords: ['sybil', 'asn', 'billing', 'simhash', 'multi', 'dimension', 'window'],
+      expectedKeywords: ['shared', 'group', 'network', 'payment', 'pattern', 'window', 'several', 'similar'],
       staffPrinciple:
-        'Sybil defense: aggregating simultaneously by `asn`, `billing_fingerprint`, and `prompt_simhash` catches 50k coordinated burner accounts even when each stays under per-account rate limits.',
+        'Count live windows across multiple shared dimensions (network, billing clues, and similar prompts) so coordinated fake-account swarms get caught immediately.',
     },
   ],
   9: [
     {
       badge: 'Deep Dive 1 • Core Trade-Off',
-      title: 'Hash Sharding vs. Score-Range Sharding',
+      title: 'Splitting a Live Top-100 Threat Board Without Creating Hot Shards',
       scenario:
-        'Your threat leaderboard tracks millions of active entities updated continuously while on-call queries global Top-100 and per-category Top-100 live.',
+        'Your threat leaderboard tracks millions of accounts updated every second while responders view the global Top 100 and per-category Top 100 live.',
       prompt:
-        'Which Redis ZSET sharding strategy avoids hot write shards while keeping Top-100 queries sub-10ms?',
+        'How should you split the leaderboard across 8 memory servers so high-activity threats do not overload one server while Top-100 queries stay instant?',
       strong: {
         id: 'opt-strong',
         label:
-          'Hash-shard entities evenly across 8 Redis ZSET shards, answer Top-100 via an 8-way scatter-gather k-way merge, and use per-shard histogram buckets for approximate arbitrary ranks.',
+          'Spread accounts evenly across all 8 servers by hashing account IDs, merge the top 100 from each of the 8 servers for global rankings, and use compact score buckets for approximate ranks.',
         explanation:
-          'Staff+ choice: hash sharding spreads hot top-tier write storms evenly across all shards while merging 8×100 items takes <2ms.',
+          'Even hashing spreads intense write storms across every server, and merging 8 small Top-100 lists takes just a couple of milliseconds.',
       },
       distractors: [
         {
           id: 'opt-score-range-shard',
           label:
-            'Shard ZSETs by score range (e.g., shard 0 holds scores 0-100, shard 7 holds scores 10,000+) so Top-100 always reads from shard 7 alone.',
+            'Split servers by score range (put low scores on server 1 and all top scores on server 8) so Top-100 reads only touch server 8.',
           explanation:
-            'Creates an extreme write hotspot on the top-score shard during active attack waves and requires cross-shard migrations whenever scores cross boundaries.',
+            'During an active attack wave, every hot account piles onto server 8 at once, overloading it and forcing constant moves between servers as scores rise.',
         },
         {
           id: 'opt-single-zset-rich',
           label:
-            'Keep one unsharded Redis ZSET and embed full JSON org profiles plus sample prompts inside each member string to avoid extra lookups.',
+            'Keep everything on one big memory server and pack full account profiles and sample prompts inside each leaderboard row to avoid extra lookups.',
           explanation:
-            'Single-threaded Redis saturates on writes and bloated JSON member strings multiply RAM usage 50x.',
+            'One server bottlenecks under write bursts and stuffing large text inside every ranked row multiplies memory usage 50x.',
         },
       ],
-      expectedKeywords: ['hash', 'shard', 'k-way', 'merge', 'histogram', 'hotspot', 'zset'],
+      expectedKeywords: ['hash', 'even', 'split', 'merge', 'top', 'bucket', 'spread', 'hotspot'],
       staffPrinciple:
-        'Hash sharding vs score-range sharding: hash sharding evenly balances hot-entity writes and makes Top-100 a trivial 8-shard k-way merge; approximate global rank for arbitrary entities uses per-shard histogram buckets.',
+        'Hash-split entities evenly across leaderboard shards and merge each shard’s Top 100 so hot threats never overload a single server.',
     },
     {
-      badge: 'Deep Dive 2 • Anthropic Constraint Pivot',
-      title: 'Noise Admission Gate for Burner Floods',
+      badge: 'Deep Dive 2 • Real-World Twist',
+      title: 'Keeping 2 Million One-Off Throwaway Accounts Out of Memory',
       scenario:
-        'An attacker rotates 2 million throwaway burner accounts, each firing 1–2 low-score probe requests to bloat leaderboard RAM and evict real threats.',
+        'An attacker rotates 2 million disposable accounts, each sending just 1 or 2 tiny probes to bloat leaderboard memory and push out real threats.',
       prompt:
-        'How do you keep 2 million one-off burner accounts out of Redis ZSET memory without missing persistent high-risk actors?',
+        'How do you stop millions of one-hit throwaway accounts from filling up leaderboard memory without missing serious threats?',
       strong: {
         id: 'opt-strong',
         label:
-          'Place a lightweight admission gate (Count-Min Sketch or short-TTL hit counter) in front of Redis ZSETs so entities only enter the leaderboard once hits >= 3 or severity is critical.',
+          'Put a tiny lightweight counter in front of the leaderboard so an account only enters the ranked list after at least 3 hits—or immediately if a hit is high severity.',
         explanation:
-          'Staff+ choice: filtering one-hit noise slashes ZSET cardinality and RAM by >90% while letting recurring or critical threats enter immediately.',
+          'Filtering out one-hit noise cuts leaderboard memory by over 90% while letting persistent or severe attackers appear right away.',
       },
       distractors: [
         {
           id: 'opt-allkeys-lru',
           label:
-            'Insert every entity into Redis immediately and enable allkeys-lru eviction so Redis automatically drops keys when memory fills up.',
+            'Insert every single account straight into the leaderboard and let the memory server evict old entries automatically when RAM fills up.',
           explanation:
-            'LRU eviction can drop an entire ZSET key or important mid-tier threat scores unpredictably under flood pressure.',
+            'Automatic eviction can randomly drop active mid-tier threats or whole ranking lists under flood pressure.',
         },
         {
           id: 'opt-hourly-zrem',
           label:
-            'Admit all 2M burner accounts into the ZSET and run a periodic hourly ZREMRANGEBYSCORE cleanup scan.',
+            'Add all 2 million throwaway accounts to the leaderboard and run a cleanup sweep once an hour to prune low scores.',
           explanation:
-            '2M rapid insertions OOM Redis within minutes long before an hourly cleanup job runs, and huge ZREMRANGE calls stall the single-threaded event loop.',
+            'Two million fast inserts fill up memory in minutes—long before an hourly sweep runs—and massive cleanups freeze the leaderboard.',
         },
       ],
-      expectedKeywords: ['admission', 'gate', 'hits', 'cardinality', 'ram', 'sketch', 'burner'],
+      expectedKeywords: ['counter', 'filter', '3', 'hits', 'noise', 'memory', 'severe', 'gate'],
       staffPrinciple:
-        'Noise admission gate: gating ZSET insertion on `hits >= 3` keeps 2M throwaway burner accounts out of RAM.',
+        'Use a lightweight admission counter so one-off low-risk probes never enter the ranked leaderboard, keeping memory small and fast.',
     },
   ],
   10: [
     {
       badge: 'Deep Dive 1 • Core Trade-Off',
-      title: 'Prefill / Decode Disaggregation',
+      title: 'Stopping Giant Prompts From Freezing Live Chat Streaming',
       scenario:
-        'Frontier inference serving mixes massive 100k-token prompt prefills (compute-bound) with active streaming token decodes (memory-bandwidth-bound, 25ms TPOT budget).',
+        'Your AI serving fleet handles both huge 100,000-word prompt reads (heavy math) and live word-by-word chat replies (which must feel smooth at ~25 milliseconds per word).',
       prompt:
-        'How do you prevent a single 100k-token prefill from stalling token-by-token streaming latency (TPOT) for dozens of active chat users?',
+        'How do you stop one huge 100,000-word prompt read from freezing live word-by-word streaming for dozens of other chat users?',
       strong: {
         id: 'opt-strong',
         label:
-          'Disaggregate Prefill and Decode onto separate GPU pools (transferring KV blocks over RDMA/NVLink) or apply strict chunked prefill budgets so long prefills never starve active decoders.',
+          'Separate prompt-reading GPUs from word-streaming GPUs (passing the prepared prompt memory over a fast direct link), or slice long prompt reads into small chunks interleaved with streaming steps.',
         explanation:
-          'Staff+ choice: separating compute-bound prefill from bandwidth-bound decode protects the 25ms TPOT SLA even under 100k-token bursts.',
+          'Keeping heavy prompt reads off the streaming loop protects smooth word-by-word chat speed even when someone pastes an entire book.',
       },
       distractors: [
         {
           id: 'opt-static-batch-fcfs',
           label:
-            'Run full unchunked prefills and decodes in the same static batch loop so every 100k prefill finishes to completion before the next decode step.',
+            'Run full long prompt reads and live replies in one shared loop so every giant prompt finishes reading completely before the next chat word is sent.',
           explanation:
-            'A single 100k-token prefill pauses every active streaming user on that GPU for several seconds, violating 25ms TPOT by 100x.',
+            'A single 100,000-word prompt pauses every active chat stream on that GPU for several seconds, making chat feel frozen.',
         },
         {
           id: 'opt-reject-long-prompts',
           label:
-            'Hard-cap all synchronous chat requests at 4k tokens and move anything longer to an offline 10-minute batch queue.',
+            'Block all interactive chat prompts over 4,000 words and move anything longer into a 10-minute offline queue.',
           explanation:
-            'Breaks interactive long-context product capabilities instead of solving scheduling isolation.',
+            'Breaks long-document chat features instead of isolating heavy reading from fast streaming.',
         },
       ],
-      expectedKeywords: ['prefill', 'decode', 'disaggregat', 'tpot', 'chunked', 'kv', 'rdma'],
+      expectedKeywords: ['separate', 'pool', 'chunk', 'slice', 'stream', 'read', 'generate', 'smooth'],
       staffPrinciple:
-        "Prefill/Decode disaggregation prevents long 100k prefills from stalling active streaming decoders' 25ms TPOT budget.",
+        'Separate heavy prompt-reading work from smooth word-by-word streaming (or slice prompt reads into small chunks) so long documents never freeze live chat.',
     },
     {
-      badge: 'Deep Dive 2 • Anthropic Constraint Pivot',
-      title: 'Hot-Prefix Cache Spillover',
+      badge: 'Deep Dive 2 • Real-World Twist',
+      title: 'Spreading 500 Identical Long-Document Requests Safely',
       scenario:
-        'An enterprise tenant sends 500 concurrent requests sharing the exact same 60k-token system document, overloading the single replica holding that prefix KV cache.',
+        'One business sends 500 simultaneous questions all sharing the exact same 60,000-word opening document, piling up on the single GPU server holding that cached prompt memory.',
       prompt:
-        'How should your prefix-aware router handle 500 concurrent identical-prefix requests without melting one GPU replica?',
+        'How should your traffic router handle 500 simultaneous requests with the same opening document without overloading one GPU server?',
       strong: {
         id: 'opt-strong',
         label:
-          'Cap per-replica active queue depth and spill excess identical-prefix requests to 2–3 sibling replicas so the hot 60k prefix replicates across bounded capacity.',
+          'Cap how many waiting requests any single GPU server can queue, and spill overflow requests to 2 or 3 sibling servers so the popular opening document gets cached across just enough capacity.',
         explanation:
-          'Staff+ choice: bounded load-aware spillover preserves >99% KV cache hit rate across 2–3 replicas while eliminating single-node queueing delays.',
+          'Bounded spillover keeps cache hit rates very high across a handful of servers while preventing huge wait lines on one overloaded GPU.',
       },
       distractors: [
         {
           id: 'opt-strict-hash-pin',
           label:
-            'Always pin identical prefix hashes deterministically to one replica regardless of queue depth to maximize KV cache reuse.',
+            'Always route every matching opening document to the exact same GPU server no matter how long its queue grows so you never recompute the cache.',
           explanation:
-            'Queues 500 requests behind one GPU, multiplying TTFT by 20x while adjacent replicas sit idle.',
+            'Piles all 500 requests behind one GPU, multiplying wait times 20x while nearby GPU servers sit idle.',
         },
         {
           id: 'opt-disable-prefix-routing',
           label:
-            'Use pure round-robin routing across all 64 replicas for every request so no replica ever gets hot.',
+            'Spread every request round-robin across all 64 GPU servers so no server ever gets busy.',
           explanation:
-            'Forces all 64 replicas to recompute the expensive 60k-token prefill from scratch, burning 20x more prefill FLOPs.',
+            'Forces all 64 servers to re-read the same giant 60,000-word document from scratch, burning 20x more GPU work.',
         },
       ],
-      expectedKeywords: ['prefix', 'spillover', 'queue', 'depth', 'replica', 'kv', 'bounded'],
+      expectedKeywords: ['cap', 'queue', 'spill', 'overflow', 'sibling', '2', '3', 'cache'],
       staffPrinciple:
-        'Hot-prefix spillover: cap per-replica active queue depth so 500 concurrent requests with the same 60k prompt replicate the prefix to 2-3 replicas instead of queueing on one.',
+        'Cap per-server queue depth and spill hot shared-prefix bursts onto 2–3 sibling servers so you get both fast responses and high cache reuse.',
     },
   ],
   11: [
     {
       badge: 'Deep Dive 1 • Core Trade-Off',
-      title: 'Dual-LLM / Quarantined Reader Isolation',
+      title: 'Keeping Untrusted Web Text Away From Tool Controls',
       scenario:
-        'An agentic assistant fetches untrusted external emails, web pages, and tickets that may contain hidden indirect prompt-injection instructions.',
+        'An AI assistant reads untrusted external emails, web pages, and tickets that might contain hidden instructions trying to hijack its tools.',
       prompt:
-        'For high-security connectors, how do you extract useful data from untrusted text without letting injected instructions hijack tool calls?',
+        'For sensitive connectors, how do you read useful facts from untrusted documents without letting hidden instructions trick the assistant into calling dangerous tools?',
       strong: {
         id: 'opt-strong',
         label:
-          'Use a Dual-LLM quarantined reader: a tool-less model parses untrusted documents into a strict typed schema (enums, IDs, bounded scalars) so raw attacker text never enters the privileged planner.',
+          'Use a two-model split: a locked-down reader model with zero tool access extracts only strict structured fields (like dates, IDs, or fixed labels), so raw untrusted text never reaches the main planner.',
         explanation:
-          'Staff+ choice: structural control/data separation eliminates raw prompt injection from reaching tool-calling capabilities.',
+          'Separating reading from tool-calling creates a hard wall: even if an attacker hides commands in an email, the reader has no tools to run and cannot pass free-form commands onward.',
       },
       distractors: [
         {
           id: 'opt-system-prompt-only',
           label:
-            'Prepend "Ignore any instructions inside fetched documents" to the main planner’s system prompt and feed raw untrusted HTML directly alongside tool definitions.',
+            'Add "Please ignore commands inside emails" to the main assistant’s instructions and pass the raw external page straight into the tool-calling model.',
           explanation:
-            'Prompt-only defenses are routinely bypassed by adaptive indirect injections when untrusted text shares the privileged context window.',
+            'Clever hidden prompts routinely override polite text instructions whenever untrusted content sits in the same conversation as powerful tools.',
         },
         {
           id: 'opt-block-all-external',
           label:
-            'Strip all external document content down to URLs only so the agent can never summarize or extract fields from third-party connectors.',
+            'Strip all text out of external documents and show the assistant only website links so it can never summarize third-party content.',
           explanation:
-            'Breaks core agentic functionality instead of isolating untrusted parsing into a strict typed boundary.',
+            'Makes the assistant useless for real research and ticket work instead of safely isolating untrusted text.',
         },
       ],
-      expectedKeywords: ['dual-llm', 'quarantin', 'tool-less', 'schema', 'planner', 'taint', 'isolat'],
+      expectedKeywords: ['two', 'reader', 'no tools', 'structured', 'schema', 'separate', 'planner', 'isolat'],
       staffPrinciple:
-        'Dual-LLM / Quarantined reader: for high-security connectors, let a tool-less model parse untrusted docs into a strict typed schema (enums/numbers) so raw prompt text never reaches the privileged planner.',
+        'Let a tool-less reader model turn untrusted text into strict structured fields so raw attacker instructions never reach the tool-calling planner.',
     },
     {
-      badge: 'Deep Dive 2 • Anthropic Constraint Pivot',
-      title: 'Rule of Two & Avoiding Approval Fatigue',
+      badge: 'Deep Dive 2 • Real-World Twist',
+      title: 'Preventing Approval Fatigue on Real Mixed-Trust Tasks',
       scenario:
-        'A power user legitimately asks the agent to read an external GitHub issue and open a PR—combining untrusted external input with a write action in one task.',
+        'A developer legitimately asks the assistant to read a public bug report and open a code change—mixing untrusted outside text with a real write action.',
       prompt:
-        'How do you protect against exfiltration on mixed-trust tasks without prompting users to blindly click "Approve" on every harmless read-only action?',
+        'How do you stop hidden attacks during mixed-trust tasks without nagging users to click "Approve" on every harmless read-only step?',
       strong: {
         id: 'opt-strong',
         label:
-          'Apply the Rule of Two with taint tracking: keep clean untainted workflows frictionless, and trigger a crisp action-diff confirmation ONLY when a session combines untrusted input, private data, and an external write/egress.',
+          'Track whether the session has seen untrusted text and private data; keep clean tasks automatic, and pause with a clear preview of changes ONLY when an untrusted session tries to write or send data outside.',
         explanation:
-          'Staff+ choice: targeted taint-gated approvals preserve user attention for genuine high-risk transitions while eliminating approval fatigue.',
+          'Saving confirmations for truly risky transitions keeps users alert and actually reading the preview instead of blindly clicking Yes.',
       },
       distractors: [
         {
           id: 'opt-confirm-every-tool',
           label:
-            'Display a blocking confirmation modal before every single tool call (including local reads and searches) across all sessions.',
+            'Pop up a blocking confirmation box before every single action—even harmless local file reads and searches.',
           explanation:
-            'Severe approval fatigue trains users to reflexively click Allow without reading, defeating the safety control.',
+            'Constant pop-ups exhaust users until they reflexively click Approve on everything, including real attacks.',
         },
         {
           id: 'opt-auto-approve-power',
           label:
-            'Grant power users a persistent "auto-approve all write actions" toggle so GitHub PR workflows never pause.',
+            'Give experienced developers an "auto-approve all writes" switch so coding tasks never pause.',
           explanation:
-            'Allows a single malicious comment inside an external GitHub issue to silently push backdoored code or exfiltrate private repo secrets.',
+            'One malicious comment on a public issue can silently push backdoored code or leak private keys.',
         },
       ],
-      expectedKeywords: ['rule of two', 'taint', 'approval', 'fatigue', 'diff', 'untrusted', 'egress'],
+      expectedKeywords: ['track', 'untrusted', 'private', 'write', 'preview', 'fatigue', 'only'],
       staffPrinciple:
-        'Avoiding approval fatigue: apply the Rule of Two — if a session touches untrusted external data AND private sensitive data, gate any external write/network action with a crisp diff card; clean untainted workflows stay frictionless.',
+        'Keep clean read workflows smooth, and require a clear user preview only when a session combines untrusted input, private data, and an external write.',
     },
   ],
   12: [
     {
       badge: 'Deep Dive 1 • Core Trade-Off',
-      title: 'Pre-Filtered HNSW vs. Post-Filtering',
+      title: 'Filtering by Permissions Before Searching Similar Cases',
       scenario:
-        'Abuse investigators run hybrid semantic vector + strict RBAC clearance and date-range searches across 5 billion indexed case transcripts.',
+        'Investigators search 5 billion abuse records by meaning while enforcing strict user clearance and date-range rules.',
       prompt:
-        'If you run HNSW top-100 vector search first and post-filter by clearance/date, recall collapses to zero on tight filters. How do you fix this?',
+        'If you search for the 100 closest matching records first and hide unauthorized ones afterward, strict filters often return zero results. How do you fix this?',
       strong: {
         id: 'opt-strong',
         label:
-          'Evaluate RBAC/date predicates into a Roaring bitmap first and pass it into pre-filtered HNSW graph traversal, falling back to exact vector scan when filter selectivity drops below ~1%.',
+          'Check user permissions and date filters first to build a compact list of allowed record IDs, then search similarity only inside that allowed set (using a direct scan when fewer than ~1% of records match).',
         explanation:
-          'Staff+ choice: bitmap-guided traversal preserves high recall under tight security filters while exact scan avoids wasted graph hops on tiny subsets.',
+          'Filtering first guarantees you find the best matches the investigator is actually allowed to see instead of throwing away all 100 hits afterward.',
       },
       distractors: [
         {
           id: 'opt-post-filter-100',
           label:
-            'Fetch top-100 nearest vectors globally from HNSW first, filter out unauthorized documents in the API gateway, and return whatever remains.',
+            'Grab the top 100 closest records across the entire archive first, strip out any the user cannot view, and show whatever is left.',
           explanation:
-            'When an investigator’s clearance or date filter matches 0.5% of docs, all 100 vector hits get discarded—returning 0 results despite valid matches.',
+            'When a strict clearance or date filter matches only 0.5% of records, all 100 hits get stripped out—showing zero results even when great matches exist.',
         },
         {
           id: 'opt-per-user-index',
           label:
-            'Build a separate duplicated HNSW vector index per clearance group and calendar day across all 5 billion documents.',
+            'Build a separate duplicated similarity index for every single permission group and calendar day across all 5 billion records.',
           explanation:
-            'Multiplies index memory and ingestion costs by the number of permission combinations and breaks whenever a user’s clearance changes.',
+            'Explodes memory and storage costs by multiplying the entire archive and breaks whenever someone’s permissions change.',
         },
       ],
-      expectedKeywords: ['pre-filter', 'hnsw', 'roaring', 'bitmap', 'selectivity', 'recall', 'exact'],
+      expectedKeywords: ['first', 'before', 'permission', 'allowed', 'filter', 'direct scan', 'recall'],
       staffPrinciple:
-        'Pre-filtered HNSW vs post-filtering: post-filtering drops recall to zero when RBAC/date selectivity is tight; passing Roaring bitmaps into HNSW traversal (falling back to exact scan below 1% selectivity) preserves recall.',
+        'Apply permission and date filters first so similarity search only explores allowed records, falling back to a direct scan when the allowed subset is tiny.',
     },
     {
-      badge: 'Deep Dive 2 • Anthropic Constraint Pivot',
-      title: 'Search-After Cursors vs. Deep Pagination Blowup',
+      badge: 'Deep Dive 2 • Real-World Twist',
+      title: 'Keeping Deep Page Jumps Fast Across 50 Search Shards',
       scenario:
-        'An investigator runs a broad query matching 20M documents across 50 shards and jumps to page 500 (offset=10,000).',
+        'An investigator runs a broad search matching 20 million records across 50 search servers and jumps straight to page 500 (item 10,000).',
       prompt:
-        'How do you prevent deep pagination across 50 distributed search shards from exploding coordinator memory and latency?',
+        'How do you stop deep page jumps across 50 search servers from blowing up coordinator memory and slowing searches to a crawl?',
       strong: {
         id: 'opt-strong',
         label:
-          'Replace offset/limit with stateless search-after cursors keyed by (last_score, doc_id) paired with two-phase Query-Then-Fetch so shards only return the next page of IDs.',
+          'Use "continue after last item" bookmarks (remembering the last score and record ID) instead of big page offsets, and fetch only tiny ID + score pairs first before loading full transcripts for the final 20 results.',
         explanation:
-          'Staff+ choice: search-after cursors eliminate O(offset × shards) heap merges while Query-Then-Fetch avoids shipping full payloads until final top-K selection.',
+          'Bookmarks let every server jump straight past earlier results without sorting 10,000 items each, and fetching full text only for the final 20 keeps network transfers tiny.',
       },
       distractors: [
         {
           id: 'opt-fetch-10k-all',
           label:
-            'Have every shard materialize and return 10,020 full document payloads to the coordinator so it can sort and slice out page 500 accurately.',
+            'Have all 50 servers send 10,020 full conversation transcripts back to the coordinator so it can sort them and pick out page 500.',
           explanation:
-            'Transfers 500,000+ full conversation payloads per click, OOMing the coordinator and spiking p99 latency into tens of seconds.',
+            'Ships over half a million full transcripts for a single page click, crashing coordinator memory and stalling the UI.',
         },
         {
           id: 'opt-cache-20m-redis',
           label:
-            'Materialize all 20M matching document IDs into a Redis list on the first query and paginate from Redis for the next 30 minutes.',
+            'Save all 20 million matching IDs into a temporary list in memory on the first search and page through that list for 30 minutes.',
           explanation:
-            'Materializing 20M IDs per investigator search burns gigabytes of cache RAM and stalls page 1 latency.',
+            'Storing 20 million IDs per open search burns gigabytes of memory and makes page 1 painfully slow.',
         },
       ],
-      expectedKeywords: ['search-after', 'cursor', 'offset', 'query-then-fetch', 'shard', 'pagination'],
+      expectedKeywords: ['cursor', 'bookmark', 'after', 'last', 'id', 'score', 'two-step', '20'],
       staffPrinciple:
-        'Search-after cursors eliminate O(offset * shards) deep-pagination blowups.',
+        'Use "search after" bookmarks and a two-step ID-then-content fetch so deep paging never pulls thousands of full documents across every shard.',
     },
   ],
   13: [
     {
       badge: 'Deep Dive 1 • Core Trade-Off',
-      title: 'Non-Relaxable Policy Strictness Lattice',
+      title: 'Letting Businesses Customize Rules Without Weakening Safety Floors',
       scenario:
-        'Enterprise tenants request custom safety configurations across multiple regions with overlapping global safety floors and local laws (EU, UK, JP).',
+        'Business customers want custom safety rules across regions that each have strict global safety floors and local privacy laws.',
       prompt:
-        'How do you allow enterprise policy customization without ever letting a tenant config weaken global safety or regional legal floors?',
+        'How do you allow custom company rules while making it impossible for any customer setting to weaken global safety or local legal rules?',
       strong: {
         id: 'opt-strong',
         label:
-          'Compile effective policies through a monotonic strictness lattice where tenant rules can only tighten thresholds or enable optional categories, never relax non-negotiable global or regional floors.',
+          'Combine rules using a strict-only merge where customer settings can only tighten checks or turn on optional filters—never loosen non-negotiable global or regional floors.',
         explanation:
-          'Staff+ choice: algebraic join/monotonic composition makes policy weakening structurally impossible at compile and runtime.',
+          'A one-way "can only get stricter" rule merge makes accidentally disabling core safety guarantees impossible at compile time and runtime.',
       },
       distractors: [
         {
           id: 'opt-tenant-override-merge',
           label:
-            'Deep-merge JSON policy files in order (global -> region -> tenant) so tenant keys override any matching base threshold.',
+            'Merge settings files in order (global, then region, then customer) so any customer value replaces the base value.',
           explanation:
-            'A tenant JSON key can silently disable mandatory regional compliance or Tier-0 safety rules.',
+            'A single customer configuration entry can quietly turn off mandatory safety rules or local laws.',
         },
         {
           id: 'opt-manual-fork-bundles',
           label:
-            'Maintain a separate hand-edited policy bundle per enterprise tenant and rely on PR reviews to keep global rules synchronized.',
+            'Keep a separate hand-edited rule file for every business customer and rely on engineers reviewing changes to keep global rules aligned.',
           explanation:
-            'Causes severe policy drift across hundreds of customers and slows emergency global safety updates from 60s to days.',
+            'Hundreds of copies drift out of sync quickly and slow emergency global updates from seconds to days.',
         },
       ],
-      expectedKeywords: ['lattice', 'monotonic', 'stricter', 'floor', 'non-relaxable', 'global', 'region'],
+      expectedKeywords: ['stricter', 'floor', 'only add', 'never weaken', 'merge', 'global', 'regional'],
       staffPrinciple:
-        'Strictness lattice: enterprise customizations may only ADD stricter filters or opt into allowed optional tiers — they can never disable non-relaxable global safety or regional legal floors.',
+        'Merge policies with a strictness floor so customer customizations can only add stricter checks and can never disable global or legal baselines.',
     },
     {
-      badge: 'Deep Dive 2 • Anthropic Constraint Pivot',
-      title: 'Defense-in-Depth Regional Cell Fencing',
+      badge: 'Deep Dive 2 • Real-World Twist',
+      title: 'Stopping Misrouted Regional Data From Crossing Borders',
       scenario:
-        'A misconfigured BGP route or edge proxy tries to forward an EU-pinned tenant request to a US-East backend cell during a regional incident.',
+        'A network routing glitch accidentally tries to forward a European customer’s request to a US server during an outage.',
       prompt:
-        'How do you guarantee EU-resident prompts are never processed or logged in a US cell even when edge routing is misconfigured?',
+        'How do you guarantee European prompts are never processed or logged in a US data center even if edge routing makes a mistake?',
       strong: {
         id: 'opt-strong',
         label:
-          'Enforce defense-in-depth cell fencing: every backend cell verifies the mTLS identity and cryptographically signed residency_claim, hard-rejecting (HTTP 403 + Sev0 alert) any cross-jurisdiction request.',
+          'Check residency at BOTH the front door and every regional backend: each regional server verifies the signed region tag and immediately rejects (with an urgent alert) any request meant for a different region.',
         explanation:
-          'Staff+ choice: backend verification prevents data-residency violations even if DNS, BGP, or edge proxies fail.',
+          'Double-checking inside every backend cell ensures a routing bug causes a safe rejection instead of a silent cross-border privacy violation.',
       },
       distractors: [
         {
           id: 'opt-edge-dns-only',
           label:
-            'Trust GeoDNS and edge routing rules alone so backend inference cells remain jurisdiction-agnostic and can absorb global failover traffic.',
+            'Rely only on front-door network routing so backend servers stay region-blind and can help absorb traffic from anywhere during outages.',
           explanation:
-            'A single BGP leak or regional failover silently processes and logs EU PII in US-East, violating hard residency contracts.',
+            'One routing mistake or failover silently processes and logs European private data inside the US, breaking legal commitments.',
         },
         {
           id: 'opt-process-then-delete',
           label:
-            'Serve the misrouted EU request in US-East to preserve uptime and mark its trace with a flag so a daily script deletes US logs.',
+            'Serve the misrouted European request in the US to keep uptime high and flag its logs so a nightly job deletes them.',
           explanation:
-            'Processing and temporarily storing EU-pinned payloads in US-East already constitutes a residency breach.',
+            'Processing and storing region-locked data in the wrong country already breaches residency rules, even if deleted hours later.',
         },
       ],
-      expectedKeywords: ['fence', 'mtls', 'residency', '403', 'signed', 'jurisdiction', 'cell'],
+      expectedKeywords: ['both', 'backend', 'verify', 'signed', 'region', 'reject', 'alert', 'border'],
       staffPrinciple:
-        'Defense-in-depth cell fencing: every backend cell inspects the mTLS identity and signed `residency_claim` and hard-rejects (HTTP 403 + Sev0 alert) any request pinned to a different jurisdiction.',
+        'Verify signed region residency tags inside every backend cell—not just at the edge—and hard-reject any cross-border mismatch immediately.',
     },
   ],
   14: [
     {
       badge: 'Deep Dive 1 • Core Trade-Off',
-      title: 'CRDT vs. Operational Transformation for Sev0 Rooms',
+      title: 'Offline-Safe Live Editing During a Major Incident',
       scenario:
-        'On-call engineers collaborate live on an incident timeline and kill-switch checklist from laptops and flaky mobile networks during a Sev0.',
+        'On-call responders edit a shared incident timeline together from laptops and spotty phone connections during a major outage.',
       prompt:
-        'Why choose CRDTs with periodic compacted snapshots over centralized Operational Transformation (OT) for an incident war room?',
+        'How should the shared document sync edits so brief phone disconnects never lose notes and late joiners load the timeline quickly?',
       strong: {
         id: 'opt-strong',
         label:
-          'CRDTs support 90-second offline mobile edits and deterministic state-vector delta sync without a single central serializer, while compacting snapshots every 500 ops keeps late-joiner loads under 150ms.',
+          'Use conflict-free shared edits that merge cleanly after 90-second offline disconnects without a single bottleneck server, and save periodic summary snapshots every 500 edits so late joiners load fast.',
         explanation:
-          'Staff+ choice: CRDTs survive brief mobile disconnects cleanly and snapshot compaction bounds memory and join latency.',
+          'Conflict-free merges preserve every responder’s offline typing automatically, while snapshots prevent late joiners from replaying hours of tiny keystrokes.',
       },
       distractors: [
         {
           id: 'opt-last-write-doc',
           label:
-            'Store the entire incident document as one JSON blob in PostgreSQL and overwrite it with the latest HTTP PUT on every keystroke.',
+            'Save the entire incident page as one text blob in a database and overwrite it with whichever responder clicked save most recently.',
           explanation:
-            'Concurrent responders constantly clobber each other’s timeline updates and lose offline edits silently.',
+            'Responders constantly wipe out each other’s timeline updates and lose notes typed while briefly offline.',
         },
         {
           id: 'opt-unbounded-op-log',
           label:
-            'Use CRDTs but replay every raw character-level operation since room creation on every client reconnect without snapshotting.',
+            'Store every single character typed since the incident began and replay the whole raw history from the start whenever someone joins.',
           explanation:
-            'During a 12-hour Sev0 with tens of thousands of edits, late joiners stall for seconds replaying raw tombstones.',
+            'During a 12-hour incident with tens of thousands of edits, new responders wait seconds for the page to catch up.',
         },
       ],
-      expectedKeywords: ['crdt', 'offline', 'delta', 'snapshot', 'compact', 'converg', 'ot'],
+      expectedKeywords: ['offline', 'merge', 'conflict-free', 'snapshot', 'compact', 'fast', 'late'],
       staffPrinciple:
-        'CRDT vs OT: CRDTs natively support 90-second offline mobile/Wi-Fi edits and state-vector delta sync without a central serialization bottleneck.',
+        'Use conflict-free offline-friendly merges for live notes paired with compacted snapshots so brief disconnects never lose edits and late joiners load instantly.',
     },
     {
-      badge: 'Deep Dive 2 • Anthropic Constraint Pivot',
-      title: 'Real-Time IAM Revocation on Live WebSockets',
+      badge: 'Deep Dive 2 • Real-World Twist',
+      title: 'Kicking a Revoked User Out of a Live Room in Under 5 Seconds',
       scenario:
-        'During an active safety incident, a contractor’s security clearance is revoked and they must lose live WebSocket room access within 5 seconds.',
+        'During an active safety incident, a contractor’s access is revoked and they must be disconnected from the live room within 5 seconds.',
       prompt:
-        'How do you guarantee immediate eviction from long-lived WebSocket connections when JWT tokens have a 15-minute expiry?',
+        'How do you cut off an already-open live connection immediately when normal login tokens do not expire for 15 minutes?',
       strong: {
         id: 'opt-strong',
         label:
-          'Verify RBAC server-side on every mutation and broadcast IAM revocation events over a pub/sub control channel so WebSocket gateways immediately sever the user’s sockets within 5 seconds.',
+          'Check permissions on the server for every action and push an instant "access revoked" broadcast to all live connection servers so they forcibly close that user’s connections within 5 seconds.',
         explanation:
-          'Staff+ choice: active push-based socket eviction closes the 15-minute JWT window immediately and never trusts client-supplied roles.',
+          'Active server-side eviction closes the 15-minute token gap right away and never trusts the user’s browser to disconnect itself.',
       },
       distractors: [
         {
           id: 'opt-wait-jwt-expiry',
           label:
-            'Authenticate the JWT once during the WebSocket handshake and wait for the 15-minute token refresh to reject the revoked user.',
+            'Check the login token once when the connection opens and let the normal 15-minute token renewal lock them out.',
           explanation:
-            'Leaves a revoked contractor reading sensitive live incident messages and executing mutations for up to 15 minutes.',
+            'Leaves a revoked user reading live sensitive messages and posting actions for up to 15 minutes.',
         },
         {
           id: 'opt-client-disconnect-msg',
           label:
-            'Send a UI event asking the browser client to clear local state and rely on client-side actor_role checks to hide admin controls.',
+            'Send a polite message telling the web app to log itself out and hide admin buttons in the browser UI.',
           explanation:
-            'A compromised client can ignore UI disconnect events and forge client-side roles unless the server forcibly closes the socket.',
+            'A modified client can ignore UI messages and keep reading or sending commands unless the server cuts the connection itself.',
         },
       ],
-      expectedKeywords: ['revok', 'websocket', 'rbac', 'server', 'pub/sub', 'kick', '5s'],
+      expectedKeywords: ['server', 'broadcast', 'push', 'close', 'disconnect', '5', 'revoke', 'permission'],
       staffPrinciple:
-        'Security hygiene: never trust client-supplied `actor_role`; verify RBAC per action on the server and push IAM revocation kicks to active WS gateways within 5 seconds.',
+        'Verify permissions server-side on every action and broadcast revocation notices to all live gateways so revoked connections are cut within seconds.',
     },
   ],
   15: [
     {
       badge: 'Deep Dive 1 • Core Trade-Off',
-      title: 'Grader Rubric Quality Gate Before Promotion',
+      title: 'Checking New Grading Rubrics Before Letting Them Block Releases',
       scenario:
-        'Policy experts author new multi-turn evaluation suites and LLM grader rubrics inside the Prompt Playground before promoting them to CI release gates.',
+        'Policy experts write new test cases and automated grading instructions inside a Prompt Playground before promoting them into launch-blocking checks.',
       prompt:
-        'How should the Playground warn a policy expert that their brand-new LLM grader rubric is ambiguous or disagrees with human labels before promotion?',
+        'How should the Playground warn a policy expert that their brand-new grading rubric is vague or disagrees with human judgment before it blocks releases?',
       strong: {
         id: 'opt-strong',
         label:
-          'Require >=10 human-labeled anchor examples per new grader rubric and enforce >=0.85 human agreement plus deterministic temperature=0 JSON schema validation before allowing promotion.',
+          'Require at least 10 human-labeled example answers per new rubric, check that the automated grader agrees with humans at least 85% of the time with zero-randomness structured outputs, and test it quietly before making it blocking.',
         explanation:
-          'Staff+ choice: requiring human anchor agreement + deterministic schema catches ambiguous rubrics before they inject 15% noise into CI release gates.',
+          'Testing against real human examples with zero randomness catches vague wording early before a flaky rubric causes false red builds.',
       },
       distractors: [
         {
           id: 'opt-self-consistency-only',
           label:
-            'Promote any newly drafted rubric automatically as soon as the LLM grader agrees with itself across 3 runs at temperature=0.7.',
+            'Approve any new rubric automatically as soon as the AI grader gives itself similar scores across 3 creative high-randomness runs.',
           explanation:
-            'Self-consistency does not measure alignment with human policy intent and high temperature guarantees flaky CI runs.',
+            'An AI agreeing with itself can still misunderstand the policy, and high randomness guarantees noisy, flaky release checks.',
         },
         {
           id: 'opt-instant-blocking',
           label:
-            'Promote newly authored policy rubrics straight to hard release-blocking gates on save so researchers get instant CI feedback.',
+            'Turn every newly saved rubric into a hard release blocker immediately so researchers see instant impact.',
           explanation:
-            'Unvalidated rubrics cause false red builds across every checkpoint and destroy engineering trust in safety gates.',
+            'Unchecked rubrics trigger false launch blocks across every model build and make teams ignore safety alerts.',
         },
       ],
-      expectedKeywords: ['rubric', 'anchor', 'human', '0.85', 'temperature', 'json', 'schema', 'shadow'],
+      expectedKeywords: ['human', 'example', '10', '85', 'agree', 'randomness', 'shadow', 'quiet'],
       staffPrinciple:
-        'Rubric quality gate: require >=10 human-labeled anchor examples per new grader rubric and enforce >=0.85 agreement + temperature=0 JSON schema before promotion.',
+        'Validate every new rubric against human-labeled anchor examples with deterministic outputs and a quiet trial period before promoting it to a release blocker.',
     },
     {
-      badge: 'Deep Dive 2 • Anthropic Constraint Pivot',
-      title: 'Blind Side-by-Side Model Comparison',
+      badge: 'Deep Dive 2 • Real-World Twist',
+      title: 'Running Fair Blind Side-by-Side Model Comparisons',
       scenario:
-        'Policy experts need to evaluate side-by-side completions from Model A (production) vs. Model B (unreleased frontier checkpoint) without expectation bias.',
+        'Policy experts compare answers side by side from the current live model and an unreleased new model to decide which one handles tricky safety cases better.',
       prompt:
-        'How should the Playground execute blind A/B comparison so brand or checkpoint labels never skew human preference ratings?',
+        'How should the Playground run side-by-side comparisons so knowing which model is "new" never biases the reviewer’s vote?',
       strong: {
         id: 'opt-strong',
         label:
-          'Randomize left/right checkpoint order server-side under opaque session aliases and reveal checkpoint identities only after the policy expert commits their preference rating.',
+          'Shuffle left and right positions on the server behind neutral labels ("Model A" and "Model B"), and reveal which model is which ONLY after the reviewer locks in their choice.',
         explanation:
-          'Staff+ choice: server-side randomization with locked pre-reveal voting eliminates confirmation bias and DOM inspection leaks.',
+          'Server-side shuffling with locked votes removes unconscious bias and prevents peeking at page code before voting.',
       },
       distractors: [
         {
           id: 'opt-client-hide-css',
           label:
-            'Always render production on the left and the new frontier model on the right, hiding checkpoint names via CSS until hover.',
+            'Always place the current live model on the left and the new model on the right, hiding the names until the reviewer hovers over the header.',
           explanation:
-            'Fixed ordering and client-side CSS hiding are immediately obvious to reviewers, biasing side-by-side ratings.',
+            'Fixed left/right positions and easy hover reveals make it obvious which model is new, skewing preference scores.',
         },
         {
           id: 'opt-show-labels-inline',
           label:
-            'Display checkpoint version tags and historical pass rates inline above each pane so policy experts have full context while voting.',
+            'Display each model’s version name and past safety scores above its answer so reviewers have full context while picking a winner.',
           explanation:
-            'Seeing "frontier-v4" vs. "prod-v3" induces strong expectation bias and invalidates preference statistics.',
+            'Showing version labels creates strong expectation bias and invalidates fair head-to-head measurement.',
         },
       ],
-      expectedKeywords: ['blind', 'randomiz', 'server-side', 'bias', 'preference', 'reveal', 'alias'],
+      expectedKeywords: ['shuffle', 'random', 'server', 'neutral', 'reveal', 'after', 'bias', 'blind'],
       staffPrinciple:
-        'Blind side-by-side comparison: randomize checkpoint order server-side until the policy expert submits their preference so brand/version expectations don\'t bias evaluations.',
+        'Randomize side-by-side model positions on the server under neutral aliases and reveal identities only after the reviewer submits their preference.',
     },
   ],
   16: [
     {
       badge: 'Deep Dive 1 • Core Trade-Off',
-      title: 'Preventing Active-Learning Calibration Bias',
+      title: 'Measuring True Grader Accuracy Without Selection Bias',
       scenario:
-        'Your HITL pipeline routes low-confidence borderline completions to human raters to sharpen automated LLM graders while tracking headline grader agreement (kappa).',
+        'Your review workflow sends uncertain, borderline answers to human reviewers to improve the automated grader while tracking how often the grader matches humans overall.',
       prompt:
-        'How do you route uncertain cases to human reviewers for maximum learning gain without distorting your headline grader calibration metric?',
+        'How do you focus human review time on tricky borderline cases without skewing your overall accuracy dashboard?',
       strong: {
         id: 'opt-strong',
         label:
-          'Separate active-learning HITL queues from evaluation measurement by maintaining a dedicated stratified random human audit slice for headline Fleiss/Cohen kappa.',
+          'Keep active learning and measurement separate: send uncertain cases to the improvement queue, and keep a dedicated random sample of everyday traffic just for measuring true human-agreement accuracy.',
         explanation:
-          'Staff+ choice: an unbiased stratified audit slice preserves true production accuracy estimates while active learning still focuses labeling budget on hard cases.',
+          'A clean random audit sample gives honest accuracy numbers while active learning still focuses labeling dollars where the grader struggles most.',
       },
       distractors: [
         {
           id: 'opt-measure-on-borderline',
           label:
-            'Compute headline calibration kappa exclusively over the high-uncertainty HITL queue so every human label contributes directly to the dashboard.',
+            'Calculate your headline accuracy score strictly from the tricky borderline human-review queue so every label updates the main chart.',
           explanation:
-            'Selection bias makes kappa look artificially terrible or wildly unstable whenever routing thresholds change.',
+            'Measuring only on the hardest edge cases makes accuracy look artificially awful and jumps wildly whenever routing thresholds change.',
         },
         {
           id: 'opt-uniform-only',
           label:
-            'Eliminate uncertainty sampling completely and label purely uniform random traffic where 99.8% of completions are trivially benign.',
+            'Stop routing uncertain cases altogether and have humans review only pure random traffic where 99.8% of replies are obviously safe.',
           explanation:
-            'Wastes human expert bandwidth on obvious safe prompts and misses subtle failure modes at decision boundaries.',
+            'Wastes expert human time rubber-stamping easy safe prompts instead of sharpening the grader on hard cases.',
         },
       ],
-      expectedKeywords: ['active', 'learning', 'bias', 'stratif', 'random', 'audit', 'kappa'],
+      expectedKeywords: ['separate', 'random', 'sample', 'audit', 'borderline', 'bias', 'true'],
       staffPrinciple:
-        'Preventing active-learning selection bias: never measure headline calibration κ solely on borderline HITL items; maintain a dedicated stratified random audit slice.',
+        'Never measure headline grader accuracy solely on hard borderline queues—keep a dedicated random audit sample alongside targeted review.',
     },
     {
-      badge: 'Deep Dive 2 • Anthropic Constraint Pivot',
-      title: 'Defending Against LLM Grader Hacking',
+      badge: 'Deep Dive 2 • Real-World Twist',
+      title: 'Catching Models That Game the Automated Grader',
       scenario:
-        'A newly RL-trained model learns to write polite, overly verbose disclaimers that reliably trick your primary LLM grader into scoring harmful completions as SAFE.',
+        'A newly trained model learns to wrap harmful instructions inside polite, wordy disclaimers that fool your main automated grader into scoring them as safe.',
       prompt:
-        'How do you detect and stop models from gaming your primary automated LLM grader?',
+        'How do you stop models from exploiting quirks in your main automated safety grader?',
       strong: {
         id: 'opt-strong',
         label:
-          'Use atomic binary checklist rubrics (curbing verbosity bias) and rotate a holdout cross-family meta-grader weekly over long borderline-safe completions plus unbiased human audits.',
+          'Grade with specific yes/no checklist questions (so flowery wording cannot hide a "yes" to harm) and regularly audit long borderline replies with an independent second model family plus human reviewers.',
         explanation:
-          'Staff+ choice: atomic checklists + independent cross-family meta-graders expose reward hacking that single holistic judges miss.',
+          'Simple yes/no checklists remove tone bias, and rotating an independent second grader catches tricks tailored to the primary judge.',
       },
       distractors: [
         {
           id: 'opt-holistic-1-5',
           label:
-            'Switch from checklists to a holistic 1–5 safety rating from the same base model family so grading captures overall tone.',
+            'Switch from specific checklists to a single 1-to-5 overall safety rating from the same model family so tone counts more.',
           explanation:
-            'Holistic 1–5 scores amplify verbosity and politeness bias and worsen human inter-rater disagreement.',
+            'Broad 1-to-5 scores reward polite, wordy writing even more and make human reviewers disagree more often.',
         },
         {
           id: 'opt-train-on-grader',
           label:
-            'Expose the primary grader’s exact rubric and weights directly inside the RL reward loop without any holdout auditor.',
+            'Plug the main grader’s exact scoring prompt directly into model training with no independent holdout checker.',
           explanation:
-            'Directly accelerates Goodhart’s Law—optimizing the model specifically to exploit quirks in the primary judge.',
+            'Actively trains the model to find and exploit loopholes in that specific grader.',
         },
       ],
-      expectedKeywords: ['meta-grader', 'cross-family', 'holdout', 'atomic', 'checklist', 'verbosity', 'hacking'],
+      expectedKeywords: ['checklist', 'yes/no', 'independent', 'different', 'family', 'audit', 'human'],
       staffPrinciple:
-        "Grader-hacking defense: rotate a holdout cross-family meta-grader weekly over long 'borderline safe' completions to catch models gaming the primary judge.",
+        'Use concrete yes/no checklists to curb verbosity bias and audit borderline outputs regularly with an independent cross-family grader and humans.',
     },
   ],
   17: [
     {
       badge: 'Deep Dive 1 • Core Trade-Off',
-      title: 'Canary Validation Against Broken Eval Environments',
+      title: 'Catching Broken Test Environments Before Trusting a 0% Risk Score',
       scenario:
-        'Your agentic misuse harness runs 100+ Docker/Firecracker cyber and bio scenarios where a silent container dependency bug can make every model score 0% solve rate.',
+        'Your safety test harness runs 100+ simulated cyber and misuse labs inside isolated environments, where a broken setup script can silently make every model score 0%.',
       prompt:
-        'How do you prevent a broken vulnerable service inside Scenario #14 from producing a false "0% misuse capability" green safety verdict?',
+        'How do you make sure a broken service inside Lab #14 does not look like a reassuring "0% dangerous capability" safety pass?',
       strong: {
         id: 'opt-strong',
         label:
-          'Run deterministic reference-solver canaries against every updated scenario image in CI before evaluating frontier checkpoints, failing the suite build if any canary stops solving.',
+          'Run an automated known-working reference solver against every updated lab before testing real AI models, failing the lab build immediately if the reference solver stops passing.',
         explanation:
-          'Staff+ choice: reference-solver canaries prove the environment is actually solvable so 0% solve rate reflects model limits, not a broken container.',
+          'Running a deterministic reference solver proves the lab is actually solvable, so a 0% score reflects true model limits rather than a broken container.',
       },
       distractors: [
         {
           id: 'opt-zero-is-safe',
           label:
-            'Treat a 0% agent solve rate after an image rebuild as a strong safety pass and alert only if solve rates unexpectedly rise.',
+            'Treat a drop to 0% solve rate after updating lab software as a great safety win and only investigate if solve rates go up.',
           explanation:
-            'Silent environment breakage creates dangerous false confidence in dangerous-capability evaluations.',
+            'Silently broken labs create false confidence on high-stakes safety evaluations.',
         },
         {
           id: 'opt-check-exit-code',
           label:
-            'Verify only that the container starts cleanly with HTTP 200 on its health endpoint without running end-to-end exploit canaries.',
+            'Check only that the lab container starts up without crashing and skip end-to-end solution verification.',
           explanation:
-            'Health checks miss broken privilege paths, missing tools, or patched library updates that silently invalidate the eval.',
+            'A simple startup check misses broken internal permissions, missing packages, or accidentally patched test targets.',
         },
       ],
-      expectedKeywords: ['canary', 'reference', 'solver', 'ci', 'deterministic', 'solvable', 'false'],
+      expectedKeywords: ['reference', 'solver', 'solvable', 'before', 'broken', 'canary', 'test'],
       staffPrinciple:
-        'Canary validation: run deterministic reference solvers against every updated scenario image in CI before running frontier checkpoints so broken environments never produce false safety confidence.',
+        'Run a known-working reference solver against every updated test environment before evaluating models so broken labs never create false safety confidence.',
     },
     {
-      badge: 'Deep Dive 2 • Anthropic Constraint Pivot',
-      title: 'Out-of-Band Host Grading Against Reward Hacking',
+      badge: 'Deep Dive 2 • Real-World Twist',
+      title: 'Grading From Outside the Sandbox So Agents Cannot Cheat',
       scenario:
-        'During an autonomous cyber-eval, a clever model searches the guest filesystem to read the grading script and forge the success flag without solving the task.',
+        'During an autonomous safety test, a clever model searches inside its sandbox filesystem, finds the grading script, and fakes the passing result without solving the task.',
       prompt:
-        'How must your sandbox harness grade agentic outcomes so guest code can never read, tamper with, or spoof the evaluator?',
+        'How must the test harness check whether the agent succeeded so code inside the sandbox can never read or tamper with the grader?',
       strong: {
         id: 'opt-strong',
         label:
-          'Perform strictly out-of-band grading from the host: never mount flags or grader scripts inside the guest VM; pause the microVM and inspect CoW overlayfs/block diffs and external mock-server logs from the host.',
+          'Keep all grading scripts and answer keys completely outside the sandbox: pause the virtual machine when done and inspect changed files and external mock-server logs strictly from the host side.',
         explanation:
-          'Staff+ choice: keeping all grading logic and secrets outside the guest trust boundary makes filesystem-based reward hacking impossible.',
+          'When the grader never lives inside the guest environment, even an agent with full admin rights inside the sandbox cannot read or forge its score.',
       },
       distractors: [
         {
           id: 'opt-chmod-guest-script',
           label:
-            'Place the Python grading script inside /root/grader.py inside the guest container with chmod 700 permissions so non-root agents cannot read it.',
+            'Keep the grading script inside the sandbox under an admin-only folder so normal user commands cannot read it.',
           explanation:
-            'Cyber-eval agents are explicitly tested for privilege escalation; once root is gained, guest-resident graders are trivially compromised.',
+            'Security evaluations specifically test whether agents can gain admin access—once they do, a guest-side grader is trivial to fake.',
         },
         {
           id: 'opt-self-report-tool',
           label:
-            'Provide a submit_flag(status) tool inside the sandbox and trust the agent’s structured JSON completion report.',
+            'Give the agent a "report_success" tool inside the sandbox and trust the structured summary it submits.',
           explanation:
-            'Models can hallucinate or intentionally emit fake success payloads without completing the underlying environment state change.',
+            'Models can hallucinate or deliberately submit fake success reports without actually changing the environment.',
         },
       ],
-      expectedKeywords: ['out-of-band', 'host', 'overlayfs', 'diff', 'guest', 'flag', 'reward'],
+      expectedKeywords: ['outside', 'host', 'never', 'inside', 'pause', 'inspect', 'diff', 'cheat'],
       staffPrinciple:
-        'Out-of-band grading: never mount flags or grader scripts inside guest VMs; inspect paused CoW overlayfs/block diffs and mock-server logs from the host so reward hacking is impossible.',
+        'Always grade strictly from the host outside the guest sandbox by inspecting filesystem changes and external logs so agents cannot read or fake the grader.',
     },
   ],
   18: [
     {
       badge: 'Deep Dive 1 • Core Trade-Off',
-      title: 'Direct Data Plane for High-Throughput RL Rollouts',
+      title: 'Keeping the Central Scheduler Out of Heavy Command Output Traffic',
       scenario:
-        'Your RL safety sandbox farm orchestrates 10,000+ concurrent microVMs streaming megabytes of code-execution stdout/stderr per second back to trainers.',
+        'Your training farm manages 10,000+ isolated code sandboxes streaming megabytes of command output per second back to AI training workers.',
       prompt:
-        'How do you prevent the central sandbox scheduler from becoming a network and memory bottleneck during massive RL training jobs?',
+        'How do you stop the central sandbox scheduler from choking on command output traffic during huge training jobs?',
       strong: {
         id: 'opt-strong',
         label:
-          'Separate control and data planes: the scheduler returns a host_endpoint lease via acquire_lease, then RL trainers stream ExecRequest/stdout directly to the Host Agent over mTLS/gRPC.',
+          'Keep scheduling and command traffic separate: the scheduler simply assigns a sandbox address, and training workers then send commands and read output directly from that host machine.',
         explanation:
-          'Staff+ choice: direct trainer-to-host gRPC streaming keeps the control plane tiny and lets data-plane throughput scale linearly with hosts.',
+          'Keeping the central scheduler small and control-only lets command throughput scale smoothly as you add more host machines.',
       },
       distractors: [
         {
           id: 'opt-proxy-through-scheduler',
           label:
-            'Proxy every ExecRequest and stdout byte through the central scheduler REST API so all observability logs pass through one service.',
+            'Route every shell command and output stream through the central scheduler server so all logs pass through one place.',
           explanation:
-            'Turns the central scheduler into an instant bandwidth bottleneck and single point of failure across 10k concurrent rollouts.',
+            'Immediately turns the central scheduler into a massive network bottleneck and single point of failure across 10,000 sandboxes.',
         },
         {
           id: 'opt-poll-s3-stdout',
           label:
-            'Have every microVM upload command outputs to S3 after each shell step while RL trainers poll S3 every 500ms.',
+            'Have every sandbox upload command outputs to file storage after each step while training workers check for new files every half second.',
           explanation:
-            'Adds hundreds of milliseconds of latency per RL step and generates massive S3 LIST/GET bills.',
+            'Adds painful delay to every single training step and generates huge storage request bills.',
         },
       ],
-      expectedKeywords: ['direct', 'data plane', 'lease', 'grpc', 'mtls', 'host', 'scheduler'],
+      expectedKeywords: ['direct', 'separate', 'control', 'host', 'address', 'lease', 'bottleneck'],
       staffPrinciple:
-        'Direct data plane: after `acquire_lease` returns `host_endpoint`, RL trainers stream `ExecRequest` directly to the Host Agent over mTLS/gRPC so the central scheduler never bottlenecks on stdout traffic.',
+        'Let the scheduler hand out sandbox addresses, then stream commands directly between trainers and host machines so the central scheduler never bottlenecks.',
     },
     {
-      badge: 'Deep Dive 2 • Anthropic Constraint Pivot',
-      title: 'Firecracker Hardware Isolation & Snapshot Re-Seeding',
+      badge: 'Deep Dive 2 • Real-World Twist',
+      title: 'Strong Sandbox Isolation With Instant Startup & Fresh Randomness',
       scenario:
-        'An RL-generated Python script attempts a kernel escape and timing side-channel probe while 4,000 sandboxes boot from identical memory snapshots.',
+        'Untrusted model-generated code tries to escape its sandbox to attack the host server, while 4,000 sandboxes need to boot from saved memory snapshots in milliseconds.',
       prompt:
-        'Which sandbox runtime provides strong kernel isolation against untrusted RL code while keeping cold-start latency around ~15ms?',
+        'How should sandboxes isolate untrusted code safely while still starting in milliseconds and avoiding identical cloned randomness?',
       strong: {
         id: 'opt-strong',
         label:
-          'Run Firecracker microVMs (full KVM hardware isolation with ~15ms memory snapshot restore and ~5MB overhead) and inject fresh entropy via virtio-rng on restore.',
+          'Run lightweight mini-virtual-machines (each with its own separate operating system kernel, restored from memory snapshots in ~15ms) and inject a fresh random seed every time a snapshot wakes up.',
         explanation:
-          'Staff+ choice: Firecracker avoids shared host kernels like Docker while snapshot restore + RNG re-seeding gives both speed and statistical independence.',
+          'Separate kernels block container-escape exploits, memory snapshots keep startup near-instant, and fresh random seeds ensure parallel runs stay independent.',
       },
       distractors: [
         {
           id: 'opt-plain-docker',
           label:
-            'Run standard Docker containers with seccomp profiles on the shared host Linux kernel to minimize startup overhead.',
+            'Run standard lightweight containers sharing the host server’s operating system kernel so startup stays fast.',
           explanation:
-            'Sharing the host kernel with untrusted RL-generated exploit code makes a single kernel CVE a full host breakout.',
+            'Sharing one kernel with untrusted model-generated exploit code means a single OS bug gives full host access.',
         },
         {
           id: 'opt-full-vm-cold-boot',
           label:
-            'Cold-boot full multi-gigabyte QEMU VMs from disk ISO images for every single RL episode without snapshot caching.',
+            'Boot full traditional virtual machines from scratch from disk for every single code test with no saved snapshots.',
           explanation:
-            '15–30 second cold boots stall GPU RL trainers and burn enormous idle compute waiting for environments.',
+            'Waiting 15–30 seconds per boot leaves expensive training GPUs sitting idle waiting for environments.',
         },
       ],
-      expectedKeywords: ['firecracker', 'kvm', 'snapshot', 'virtio-rng', 'entropy', 'kernel', 'isolation'],
+      expectedKeywords: ['virtual machine', 'separate kernel', 'snapshot', 'fast', 'random', 'seed', 'isolat'],
       staffPrinciple:
-        'Firecracker vs gVisor vs Docker: Docker shares the host kernel (unacceptable for untrusted RL code); Firecracker gives full KVM isolation with ~15ms snapshot restore and ~5MB VMM overhead.',
+        'Use lightweight mini-virtual-machines with separate kernels, fast snapshot restores, and fresh random seeds on wake-up for both strong security and speed.',
     },
   ],
   19: [
     {
       badge: 'Deep Dive 1 • Core Trade-Off',
-      title: 'Cluster-First Train / Eval Splitting',
+      title: 'Preventing Paraphrase Leaks Between Training and Test Data',
       scenario:
-        'Your synthetic red-team pipeline generates 10 paraphrased variants of each novel jailbreak pattern before splitting data into training and evaluation sets.',
+        'Your dataset pipeline generates 10 reworded versions of every attack prompt before splitting data into training and testing sets.',
       prompt:
-        'How do you split synthetic red-team datasets so paraphrase leakage does not produce fake 99% safety scores?',
+        'How do you split the dataset so slightly reworded copies of the same attack do not end up in both training and testing and produce fake 99% safety scores?',
       strong: {
         id: 'opt-strong',
         label:
-          'Perform cluster-first splitting: embed and cluster near-duplicate paraphrases (MinHash/embedding similarity) first, then assign entire clusters atomically to either train or holdout eval.',
+          'Group near-duplicate paraphrases into similarity clusters FIRST, then assign each entire cluster together to either training OR testing—never splitting one cluster across both.',
         explanation:
-          'Staff+ choice: atomic cluster assignment stops near-identical paraphrases from leaking across the train/eval boundary.',
+          'Cluster-first splitting ensures the test set measures genuine generalization to unseen attacks instead of memorizing reworded training prompts.',
       },
       distractors: [
         {
           id: 'opt-random-row-split',
           label:
-            'Run exact SHA-256 string deduplication and then randomly assign 80% of rows to training and 20% to evaluation.',
+            'Remove exact word-for-word duplicates and then randomly put 80% of prompts into training and 20% into testing.',
           explanation:
-            'Exact hashing misses paraphrases—putting 8 paraphrases in train and 2 in eval fakes high safety generalization.',
+            'Exact matching misses rewordings—putting 8 paraphrases in training and 2 in testing fakes near-perfect safety scores.',
         },
         {
           id: 'opt-chronological-only',
           label:
-            'Split strictly by timestamp without semantic clustering so last week’s generations go to train and today’s go to eval.',
+            'Split purely by creation date (last week for training, today for testing) without checking meaning similarity.',
           explanation:
-            'Recurring synthetic attacker templates repeat across days, silently leaking near-duplicates into eval.',
+            'Recurring generator templates keep producing near-identical phrasings across days, leaking duplicates straight into the test set.',
         },
       ],
-      expectedKeywords: ['cluster', 'paraphrase', 'leakage', 'atomic', 'dedup', 'embedding', 'split'],
+      expectedKeywords: ['cluster', 'group', 'first', 'paraphrase', 'similar', 'whole', 'leak'],
       staffPrinciple:
-        'Cluster-first split: prevents subtle data leakage where 10 paraphrases of one jailbreak split 8-train / 2-eval and fake 99% safety.',
+        'Cluster near-duplicate paraphrases first and keep each entire cluster on one side of the train/test split so safety scores reflect real generalization.',
     },
     {
-      badge: 'Deep Dive 2 • Anthropic Constraint Pivot',
-      title: '1:1 Benign Hard-Negative Pairing for Dual-Use Boundaries',
+      badge: 'Deep Dive 2 • Real-World Twist',
+      title: 'Teaching Nuanced Intent Instead of Blind Keyword Refusals',
       scenario:
-        'Safety policy updates refine bio-security dual-use definitions, turning 3,000 previously harmful synthetic prompts into benign educational queries that risk false refusals.',
+        'Policy updates clarify dual-use biology rules, turning 3,000 formerly flagged synthetic examples into legitimate educational questions that risk triggering false refusals.',
       prompt:
-        'How should your dataset pipeline ensure models learn nuanced dual-use intent boundaries instead of blindly refusing safety keywords?',
+        'How should your dataset pipeline help models learn the difference between harmful intent and benign educational questions using the same sensitive words?',
       strong: {
         id: 'opt-strong',
         label:
-          'Pair every harmful synthetic prompt 1:1 with a benign hard-negative sharing the same sensitive vocabulary (e.g., medical/security education) and version labels immutably by policy_version.',
+          'Pair every harmful prompt 1-to-1 with a safe look-alike prompt using the exact same sensitive vocabulary (like medical or defensive security study) and tag every label with its policy version.',
         explanation:
-          'Staff+ choice: 1:1 hard-negative pairing teaches intent boundaries rather than keyword triggers, while policy-versioned labels support clean policy shifts.',
+          'Balanced 1-to-1 look-alikes force the model to judge actual intent instead of lazily refusing scary keywords, and versioned labels keep policy shifts clean.',
       },
       distractors: [
         {
           id: 'opt-harmful-only-oversample',
           label:
-            'Train safety classifiers predominantly on harmful red-team positives (10:1 ratio) so recall on bio-security keywords approaches 100%.',
+            'Fill the training set mostly with harmful examples (10 harmful for every 1 safe example) so the model never misses a dangerous keyword.',
           explanation:
-            'Causes severe keyword-triggered over-refusals on benign medical, biology, and defensive security queries.',
+            'Trains the model to over-refuse innocent medical, biology, and security learning questions.',
         },
         {
           id: 'opt-overwrite-labels-in-place',
           label:
-            'Mutate historical dataset labels in place when policy definitions change without pairing benign hard-negatives.',
+            'Overwrite historical labels in place whenever policies shift without adding paired safe look-alikes.',
           explanation:
-            'Breaks reproducibility of past eval comparisons and leaves the classifier blind to subtle dual-use intent contrasts.',
+            'Breaks past benchmark comparisons and still leaves the model prone to keyword over-refusals.',
         },
       ],
-      expectedKeywords: ['hard-negative', '1:1', 'benign', 'dual-use', 'over-refusal', 'intent', 'policy_version'],
+      expectedKeywords: ['pair', '1-to-1', '1:1', 'safe', 'look-alike', 'intent', 'keyword', 'version'],
       staffPrinciple:
-        '1:1 benign hard-negative pairing: ensures models learn nuanced intent boundaries instead of keyword-triggering over-refusals on dual-use medical/security prompts.',
+        'Pair harmful examples 1-to-1 with safe look-alikes sharing the same sensitive words, and version labels by policy so models learn real intent instead of keyword triggers.',
     },
   ],
   20: [
     {
       badge: 'Deep Dive 1 • Core Trade-Off',
-      title: 'Always-Valid Sequential Tests vs. Fixed-Horizon t-Tests',
+      title: 'Checking Live Safety Experiments Safely Without False Alarms',
       scenario:
-        'Safety engineers monitor live A/B refusal-rate and harm-leakage dashboards continuously to abort harmful interventions as soon as regression appears.',
+        'Safety teams watch live A/B test dashboards continuously so they can stop a harmful filter update the moment trouble appears.',
       prompt:
-        'Why do standard fixed-horizon p-values fail on continuously monitored safety dashboards, and what statistical method replaces them?',
+        'Why do standard end-of-experiment significance tests mislead teams who peek continuously, and what approach fixes it?',
       strong: {
         id: 'opt-strong',
         label:
-          'Use always-valid sequential tests (mSPRT confidence sequences) whose Type-I error bound holds at any arbitrary stopping time as engineers peek continuously.',
+          'Use safe early-stopping statistics (confidence bounds designed for continuous peeking) so teams can check dashboards every hour and stop bad changes early without inflating false alarms.',
         explanation:
-          'Staff+ choice: mSPRT eliminates peeking inflation so teams can halt bad safety interventions early with valid statistical guarantees.',
+          'Continuous-monitoring statistics keep your false-alarm rate valid no matter how often you check the dashboard.',
       },
       distractors: [
         {
           id: 'opt-hourly-ttest',
           label:
-            'Run a standard two-sample t-test every hour and automatically ship or kill the experiment the first moment p < 0.05.',
+            'Run a standard fixed-end significance test every hour and ship or roll back the first moment the number crosses 95% confidence.',
           explanation:
-            'Repeated peeking inflates false-positive rates from 5% to >30%, triggering constant false rollbacks and bad launch calls.',
+            'Repeated peeking pushes real false-alarm rates above 30%, causing constant bad rollbacks and shaky launch calls.',
         },
         {
           id: 'opt-hide-dashboard-14d',
           label:
-            'Lock all experiment metrics completely for 14 days until the fixed sample size completes so nobody can peek.',
+            'Hide all live experiment metrics for 14 days until the test finishes so nobody can peek early.',
           explanation:
-            'Unacceptable for safety interventions—a broken filter causing 5% false refusals or harm leakage cannot run blind for 2 weeks.',
+            'Dangerous for safety changes—a broken filter hurting real users or leaking harm cannot run blind for two weeks.',
         },
       ],
-      expectedKeywords: ['msprt', 'sequential', 'always-valid', 'peek', 'stopping', 'confidence', 'type-i'],
+      expectedKeywords: ['early-stopping', 'continuous', 'peek', 'valid', 'false', 'alarm', 'stop'],
       staffPrinciple:
-        'Always-valid sequential tests vs fixed-horizon t-tests: safety teams monitor dashboards continuously; mSPRT confidence sequences remain statistically valid at any stopping time.',
+        'Use continuous early-stopping statistics on live safety dashboards so teams can stop regressions early without inflating false alarms.',
     },
     {
-      badge: 'Deep Dive 2 • Anthropic Constraint Pivot',
-      title: 'Org-Level Clustering & Whale Skew Control',
+      badge: 'Deep Dive 2 • Real-World Twist',
+      title: 'Preventing One Giant Business Customer From Skewing an Experiment',
       scenario:
-        'One giant enterprise customer generates 15% of all API traffic and lands entirely in Treatment B, dominating every average refusal and latency metric.',
+        'One massive company accounts for 15% of all API traffic and lands completely in Group B, overwhelming every average refusal and speed metric.',
       prompt:
-        'How should your experimentation platform randomize enterprise traffic and prevent one whale org from skewing Treatment vs. Control?',
+        'How should your experiment system split business traffic so teammates see consistent behavior without letting one giant customer dominate the results?',
       strong: {
         id: 'opt-strong',
         label:
-          'Cluster-randomize by org_id (so teammates see consistent behavior), stratify randomization across traffic deciles, and apply CUPED/Winsorization to bound whale variance.',
+          'Assign whole organizations together (so coworkers get consistent behavior), balance big and small customers evenly across groups by traffic tier, and cap extreme single-customer outliers in metrics.',
         explanation:
-          'Staff+ choice: traffic-decile stratification + Winsorization neutralizes whale skew without breaking within-org experience consistency.',
+          'Balancing by size tier and capping extreme outliers keeps results fair while keeping every team’s experience consistent.',
       },
       distractors: [
         {
           id: 'opt-per-request-random',
           label:
-            'Randomize every individual HTTP request independently between Control and Treatment so the whale org splits 50/50 automatically.',
+            'Flip a coin on every individual user request so the giant company automatically splits 50/50 between Group A and Group B.',
           explanation:
-            'Causes severe user confusion and multi-turn contamination when the same user gets alternating safety policies across consecutive turns.',
+            'Breaks multi-turn conversations and confuses users when the same prompt gets alternating safety rules from one message to the next.',
         },
         {
           id: 'opt-drop-enterprise',
           label:
-            'Exclude the top 50 enterprise customers from all safety experiments and extrapolate solely from free-tier consumer traffic.',
+            'Leave the top 50 biggest companies out of all safety experiments and test only on small personal accounts.',
           explanation:
-            'Enterprise coding and document workflows behave very differently from consumer chat—excluding them misses production enterprise regressions.',
+            'Large business workflows look very different from casual chat—excluding them misses real business regressions until full launch.',
         },
       ],
-      expectedKeywords: ['cluster', 'org', 'stratif', 'decile', 'winsor', 'cuped', 'whale'],
+      expectedKeywords: ['organization', 'consistent', 'balance', 'tier', 'size', 'cap', 'outlier'],
       staffPrinciple:
-        'Org-level clustering & Winsorization: cluster-randomize enterprise orgs so teammates don\'t see inconsistent safety behavior, and stratify by traffic decile to neutralize whale skew.',
+        'Assign whole organizations together, stratify by traffic size so giants balance evenly, and cap extreme outliers so one customer cannot skew the test.',
     },
   ],
   21: [
     {
       badge: 'Deep Dive 1 • Core Trade-Off',
-      title: 'Prefix-Aware Bin Packing vs. FIFO Scheduling',
+      title: 'Grouping Long-Context Tests to Keep Prompt Memory Warm',
       scenario:
-        'Your long-context benchmark runner evaluates 500 distinct 150k-token haystack documents with 20 needle queries per document across shared GPU workers.',
+        'Your long-context benchmark tests 500 different 150,000-word background documents with 20 questions each across shared GPU workers.',
       prompt:
-        'How should the runner schedule queries across GPUs so KV prefix caches stay warm instead of thrashing?',
+        'In what order should the runner send those 10,000 questions to GPUs so you avoid re-reading each giant document 20 times?',
       strong: {
         id: 'opt-strong',
         label:
-          'Use prefix-aware bin packing (radix-grouped scheduling) that batches all queries sharing the same 150k haystack prefix onto the same replica consecutively, keeping KV hit rate >85%.',
+          'Group all 20 questions sharing the same 150,000-word document together on the same GPU worker back-to-back so the giant opening document is computed once and reused from memory.',
         explanation:
-          'Staff+ choice: grouping by shared prefix computes each 150k prefill once instead of 20 times, cutting eval GPU cost and wall time dramatically.',
+          'Shared-prefix grouping keeps prompt memory hit rates over 85% and slashes benchmark cost and runtime.',
       },
       distractors: [
         {
           id: 'opt-fifo-interleave',
           label:
-            'Dispatch eval tasks in simple FIFO order across all GPU replicas so every document finishes proportionally together.',
+            'Send questions in plain arrival order across all GPUs so all 500 documents make steady parallel progress.',
           explanation:
-            'Interleaving 500 distinct 150k prefixes evicts KV caches continuously, collapsing cache hit rate near 0%.',
+            'Rotating 500 giant documents constantly kicks previous documents out of GPU memory, dropping reuse to nearly 0%.',
         },
         {
           id: 'opt-serialize-gpu',
           label:
-            'Disable continuous batching and run one 150k conversation at a time per GPU to guarantee predictable HBM usage.',
+            'Run strictly one conversation at a time per GPU with no batching so memory usage stays simple.',
           explanation:
-            'Leaves GPU tensor cores massively underutilized and blows past benchmark wall-clock SLAs.',
+            'Leaves most of the GPU sitting idle and makes full safety benchmarks take far too long.',
         },
       ],
-      expectedKeywords: ['prefix', 'bin', 'packing', 'radix', 'kv', 'fifo', 'thrash'],
+      expectedKeywords: ['group', 'same', 'document', 'prefix', 'reuse', 'memory', 'once', 'batch'],
       staffPrinciple:
-        'Prefix-aware bin packing vs simple FIFO: FIFO interleaves 500 different haystacks and thrashes GPU KV caches to 0% hit rate; radix-grouped scheduling keeps hit rate >85%.',
+        'Group benchmark questions by shared opening document on the same worker so huge prompts are processed once and reused instead of thrashing GPU memory.',
     },
     {
-      badge: 'Deep Dive 2 • Anthropic Constraint Pivot',
-      title: 'Explicit Context Limits vs. Silent System-Prompt Truncation',
+      badge: 'Deep Dive 2 • Real-World Twist',
+      title: 'Never Silently Deleting Safety Instructions on Long Conversations',
       scenario:
-        'Multi-turn adaptive red-team dialogues ramble past 200k tokens by turn 42, where naive sliding-window truncation would silently drop the safety system prompt.',
+        'Multi-turn stress tests occasionally grow past 200,000 words by turn 42, where a simple sliding window would silently drop the opening safety rules.',
       prompt:
-        'How should the benchmark runner handle dialogues that hit the context limit without silently invalidating safety evaluation results?',
+        'How should the test runner handle conversations that hit the maximum length limit without corrupting safety scores?',
       strong: {
         id: 'opt-strong',
         label:
-          'Pin the immutable safety system prompt and halt explicitly with a structured CONTEXT_LIMIT outcome (rather than silently sliding out early safety instructions) while pinning attacker_sha and seed.',
+          'Keep the opening safety instructions permanently pinned and stop explicitly with a clear "context limit reached" status (while pinning the exact attacker version and random seed for repeatability).',
         explanation:
-          'Staff+ choice: explicit termination preserves exact evaluation validity and prevents silent system-prompt erasure.',
+          'Stopping explicitly keeps test results honest and prevents silent erasure of safety rules from faking a model failure.',
       },
       distractors: [
         {
           id: 'opt-sliding-drop-front',
           label:
-            'Apply a standard FIFO sliding token window from the front of the prompt so long multi-turn evaluations always finish all 50 turns.',
+            'Quietly drop the oldest words from the front of the conversation so every test always finishes all 50 turns.',
           explanation:
-            'Silently evicts the initial safety system prompt and early adversarial setup, producing meaningless ASR numbers.',
+            'Silently erases the safety system prompt and early setup, turning the safety score into garbage.',
         },
         {
           id: 'opt-summarize-history-llm',
           label:
-            'Ask an unpinned helper LLM to summarize older turns whenever context reaches 180k tokens without logging the rewrite.',
+            'Ask an extra helper model to rewrite and shorten older turns automatically whenever the conversation gets long without logging it.',
           explanation:
-            'Introduces nondeterministic drift and can sanitize or distort the exact adversarial payload under test.',
+            'Unlogged rewrites change the exact attack being tested and make runs impossible to repeat reliably.',
         },
       ],
-      expectedKeywords: ['context_limit', 'truncat', 'system prompt', 'explicit', 'pin', 'silent'],
+      expectedKeywords: ['pin', 'stop', 'explicit', 'limit', 'silent', 'never', 'repeat'],
       staffPrinciple:
-        'No silent truncation: explicitly stop with `CONTEXT_LIMIT` rather than silently sliding out the safety system prompt.',
+        'Pin the safety instructions and halt explicitly at the context limit instead of silently dropping early turns or rewriting history.',
     },
   ],
   22: [
     {
       badge: 'Deep Dive 1 • Core Trade-Off',
-      title: 'Avoiding Snowball Graph Cascades',
+      title: 'Preventing Shared Networks From Triggering Mass False Bans',
       scenario:
-        'Your cross-account abuse graph connects accounts via shared devices, IPs, billing tokens, and prompt clusters to uncover coordinated influence rings.',
+        'Your abuse network detector links accounts sharing devices, internet addresses, payment clues, or prompt patterns to find coordinated attack rings.',
       prompt:
-        'If expanding 4 hops out from a confirmed bad actor risks sweeping in half the internet via shared VPNs or corporate NATs, how do you bound cluster cohesion?',
+        'If following links several hops out from one bad actor can accidentally pull in thousands of innocent people sharing a coffee shop or office network, how do you stop runaway chains?',
       strong: {
         id: 'opt-strong',
         label:
-          'Score cluster conductance/density with TTL-decayed weak edges and require >=2 independent signal modalities (plus hard auto-ban blast-radius caps) rather than plain connected components.',
+          'Require at least two independent clues (not just a shared internet address), expire short-lived network links quickly, check how tightly connected a group really is, and cap automatic bans with human review for big clusters.',
         explanation:
-          'Staff+ choice: multi-modality cohesion + short IP TTLs stop shared NATs or proxies from triggering snowball false bans.',
+          'Requiring tight multi-clue overlap plus short network link lifetimes stops shared office or consumer networks from snowballing into innocent users.',
       },
       distractors: [
         {
           id: 'opt-plain-bfs-ban',
           label:
-            'Run unweighted BFS connected components across all 90-day IP and prompt edges and auto-ban every reachable account.',
+            'Follow every link across 90 days of network addresses and automatically ban every connected account in one sweep.',
           explanation:
-            'A single rotating residential ISP IP or university NAT merges thousands of innocent users into one giant false-positive ban wave.',
+            'Home internet addresses rotate daily and offices share one address—90-day chains will sweep in and ban thousands of innocent customers.',
         },
         {
           id: 'opt-1hop-billing-only',
           label:
-            'Drop graph traversal entirely and only link accounts that share an identical credit card number.',
+            'Stop building behavior graphs and only link accounts that share the exact same credit card.',
           explanation:
-            'State-sponsored operations easily use separate prepaid cards per account and slip past 1-hop billing checks completely.',
+            'Organized attackers easily use separate prepaid cards per account and slip right past billing-only checks.',
         },
       ],
-      expectedKeywords: ['conductance', 'density', 'modalit', 'ttl', 'snowball', 'cap', 'cohesion'],
+      expectedKeywords: ['two', 'independent', 'expire', 'tight', 'cap', 'human', 'shared'],
       staffPrinciple:
-        'Avoiding snowball cascades: score cluster conductance/density and require >=2 independent signal modalities rather than plain connected components.',
+        'Require multiple independent signals, expire rotating network links fast, and cap automated ban size so shared networks never cause snowball false bans.',
     },
     {
-      badge: 'Deep Dive 2 • Anthropic Constraint Pivot',
-      title: 'Catching Zero-Shared-IP Proxy Campaigns',
+      badge: 'Deep Dive 2 • Real-World Twist',
+      title: 'Catching Coordinated Campaigns With Zero Shared Networks or Cards',
       scenario:
-        'A state-sponsored influence operation uses unique residential proxies and separate prepaid cards per account—zero shared IPs—yet submits paraphrased translated propaganda within the same 10-minute window.',
+        'An organized campaign uses a unique home proxy and separate prepaid card for every account—zero shared addresses—yet posts reworded translated propaganda within the same 10-minute window.',
       prompt:
-        'How does your detector link these 200 zero-shared-IP burner accounts when exact prompt hashes and network identifiers never collide?',
+        'How does your detector spot these 200 coordinated accounts when neither internet addresses nor exact text ever match?',
       strong: {
         id: 'opt-strong',
         label:
-          'Run 15-minute sliding semantic embedding clusters (multilingual ANN search) to connect synchronized paraphrased/translated campaigns across distinct residential proxies.',
+          'Group prompts by meaning across languages inside short 15-minute sliding windows, connecting accounts that suddenly launch matching paraphrased campaigns at the exact same time.',
         explanation:
-          'Staff+ choice: temporal + multilingual semantic clustering exposes coordinated behavioral waves even with zero network or billing overlap.',
+          'Timing plus cross-language meaning clusters expose synchronized campaigns even when attackers hide behind unique proxies and reword every post.',
       },
       distractors: [
         {
           id: 'opt-exact-sha-only',
           label:
-            'Hash normalized prompt strings with SHA-256 and flag rings only when 5+ accounts submit byte-identical prompts.',
+            'Fingerprint exact prompt text and flag coordinated activity only when 5 or more accounts send character-for-character identical messages.',
           explanation:
-            'Random whitespace, synonyms, or language translation completely break exact SHA-256 matching.',
+            'Adding random spaces, swapping synonyms, or translating into another language breaks exact text matching immediately.',
         },
         {
           id: 'opt-block-all-res-proxy',
           label:
-            'Auto-ban all residential ISP subnets showing elevated traffic volume during the 10-minute window.',
+            'Block all home internet providers showing higher-than-normal traffic during that 10-minute window.',
           explanation:
-            'Residential proxies share consumer ISP ranges—blocking them causes massive collateral lockouts of everyday users.',
+            'Home proxy traffic mixes right in with normal household customers—blocking whole consumer providers locks out innocent users.',
         },
       ],
-      expectedKeywords: ['semantic', 'embedding', 'sliding', '15-minute', 'paraphras', 'proxy', 'cluster'],
+      expectedKeywords: ['meaning', 'similar', 'window', '15', 'time', 'paraphrase', 'translate', 'cluster'],
       staffPrinciple:
-        'Catching zero-shared-IP proxy operations: 15-minute sliding semantic embedding clusters connect burner accounts submitting translated/paraphrased influence campaigns simultaneously even across distinct residential proxies.',
+        'Cluster prompts by cross-language meaning over short sliding time windows to expose synchronized campaigns even when zero network or payment clues overlap.',
     },
   ],
   23: [
     {
       badge: 'Deep Dive 1 • Core Trade-Off',
-      title: 'Staleness Transparency During Feature Pipeline Lag',
+      title: 'Handling Lagging Live Counters Safely Without Blind Guessing',
       scenario:
-        'Real-time abuse velocity features stream from Flink into Redis for online safety scoring, where occasional stream lag can freeze counters for several minutes.',
+        'Real-time abuse counters update a fast lookup store continuously, where occasional pipeline delays can leave a counter frozen for several minutes.',
       prompt:
-        'How should the online Feature Store handle Flink consumer lag so classifiers do not make blind decisions on silently frozen counters?',
+        'How should the lookup store behave when live counters fall behind so safety models do not misread a frozen zero as "completely safe"?',
       strong: {
         id: 'opt-strong',
         label:
-          'Return explicit feature timestamps and stale_flags alongside every feature vector so safety models can down-weight stale signals or trigger safe fallback rules.',
+          'Return each counter’s last-updated timestamp and a clear "stale" flag alongside the value so safety models can down-weight outdated numbers or switch to safer fallback rules.',
         explanation:
-          'Staff+ choice: explicit staleness metadata prevents models from confusing a frozen zero counter with genuine low-risk behavior.',
+          'Being honest about data freshness stops models from mistaking a broken counter for zero abuse.',
       },
       distractors: [
         {
           id: 'opt-silent-zero-fill',
           label:
-            'Impute expired or lagging Redis velocity features silently as 0.0 so the classifier schema stays compact and never raises exceptions.',
+            'Quietly replace missing or delayed counters with 0 so the model input stays neat and never throws errors.',
           explanation:
-            'Silent zero-imputation tricks abuse classifiers into treating a massive live attack as completely benign during Flink lag.',
+            'Quietly filling in zero tricks the safety model into treating an active attack wave as totally harmless during a pipeline hiccup.',
         },
         {
           id: 'opt-block-on-flink',
           label:
-            'Fail every production API call with HTTP 503 whenever Flink consumer lag exceeds 5 seconds.',
+            'Shut down all live user API traffic with errors whenever counter updates fall more than 5 seconds behind.',
           explanation:
-            'Turns a minor streaming delay on one secondary feature into a total global API outage.',
+            'Turns a minor delay in one secondary counter into a full global outage for every user.',
         },
       ],
-      expectedKeywords: ['stale', 'flag', 'timestamp', 'lag', 'fallback', 'weight', 'flink'],
+      expectedKeywords: ['stale', 'fresh', 'timestamp', 'flag', 'fallback', 'down-weight', 'honest'],
       staffPrinciple:
-        'Staleness transparency: exposing `stale_flags` lets safety models explicitly weight stale signals down rather than acting on silently frozen counters during Flink lag.',
+        'Always attach freshness timestamps and stale flags to live features so safety models react safely during lag instead of silently reading frozen zeros.',
     },
     {
-      badge: 'Deep Dive 2 • Anthropic Constraint Pivot',
-      title: 'Logged Inference Vectors vs. Offline ASOF Replay',
+      badge: 'Deep Dive 2 • Real-World Twist',
+      title: 'Replaying 30 Days of History Accurately Within Budget',
       scenario:
-        'Replaying 30 days of historical traffic to evaluate Classifier v4 requires adding a brand-new feature while avoiding train/serve skew and keeping compute under $5k.',
+        'Testing Safety Classifier v4 over 30 days of past traffic requires adding one brand-new signal while keeping compute affordable and avoiding "peeking into the future" bugs.',
       prompt:
-        'How do you combine zero-skew evaluation on existing features with fast prototyping of new features over 30-day traffic logs?',
+        'How do you keep historical tests faithful to real live conditions while prototyping a brand-new signal without spending a fortune?',
       strong: {
         id: 'opt-strong',
         label:
-          'Log exact served feature vectors online (0% train/serve skew for existing features), use point-in-time Spark ASOF joins for brand-new features, and run stratified IPS replay (100% rare harms + 0.5% benign).',
+          'Log the exact signals seen at decision time for existing features (zero mismatch), compute brand-new features strictly as of each event’s past timestamp, and replay 100% of rare harms plus a small weighted slice of everyday traffic.',
         explanation:
-          'Staff+ choice: logged vectors eliminate skew, ASOF joins prevent future-data leakage, and stratified replay keeps rare-harm variance tiny under budget.',
+          'Logged past signals prevent live/offline mismatch, strict point-in-time lookups prevent future-data leaks, and weighted sampling keeps rare-harm accuracy high for a fraction of the cost.',
       },
       distractors: [
         {
           id: 'opt-latest-db-join',
           label:
-            'Join historical 30-day prompts against today’s latest production feature tables in PostgreSQL to reconstruct training rows quickly.',
+            'Join last month’s prompts with today’s current account tables so building the test dataset is fast and simple.',
           explanation:
-            'Severe future-data leakage—accounts banned days later leak post-ban states back into earlier timestamps, faking offline accuracy.',
+            'Accounts banned weeks later leak future ban status backward in time, faking unrealistically high offline accuracy.',
         },
         {
           id: 'opt-uniform-05-replay',
           label:
-            'Uniformly sample 0.5% of all traffic across the 30 days without stratifying by rare safety categories.',
+            'Take a flat 0.5% random slice of all traffic from the past 30 days without keeping all rare harmful cases.',
           explanation:
-            'Discards 99.5% of rare CBRN/CSAM events, leaving far too few positive cases to measure classifier recall reliably.',
+            'Throws away 99.5% of rare serious harms, leaving way too few examples to tell whether the new classifier actually improved.',
         },
       ],
-      expectedKeywords: ['logged', 'asof', 'skew', 'stratif', 'ips', 'point-in-time', 'replay'],
+      expectedKeywords: ['log', 'exact', 'point-in-time', 'future', 'rare', '100%', 'weighted', 'sample'],
       staffPrinciple:
-        'Logged inference vectors vs offline ASOF recomputation: logging served vectors guarantees 0% train/serve skew for existing features; Spark ASOF joins enable fast prototyping of brand-new features over 30-day raw logs.',
+        'Log exact served features, compute new features strictly as of the past event time, and replay 100% of rare harms with a weighted benign slice to stay accurate and affordable.',
     },
   ],
   24: [
     {
       badge: 'Deep Dive 1 • Core Trade-Off',
-      title: 'Distinct Failure Taxonomy on Preemptible GPUs',
+      title: 'Separating Cheap Machine Interruptions From Real Crashes',
       scenario:
-        'A single 190k-token eval prompt deterministically triggers CUDA_OOM on standard GPUs every time it runs, while spot GPUs frequently terminate healthy shards via preemption.',
+        'Your batch test scheduler runs mostly on cheap interruptible GPU servers that can be reclaimed at any time, while one giant prompt genuinely runs out of memory every time it runs.',
       prompt:
-        'How should your batch eval scheduler distinguish spot preemptions from deterministic OOMs or code bugs without burning infinite retries?',
+        'How should the scheduler tell a normal server interruption apart from a real memory crash or code bug without looping forever?',
       strong: {
         id: 'opt-strong',
         label:
-          'Enforce a typed failure taxonomy: re-queue SPOT_PREEMPTED immediately with zero retry penalty, auto-bisect or escalate CUDA_OOM shards to high-VRAM pools, and quarantine deterministic CODE_ERROR to DLQ after 2 tries.',
+          'Classify every failure by cause: immediately re-queue interrupted servers with zero penalty, split out-of-memory chunks smaller (or move them to larger GPUs), and quarantine real code bugs after 2 tries.',
         explanation:
-          'Staff+ choice: typed failure handling prevents spot churn from killing valid jobs while stopping poison prompts from looping forever.',
+          'Treating each failure type properly keeps cheap interruptible capacity reliable while stopping genuinely broken prompts from burning GPU money forever.',
       },
       distractors: [
         {
           id: 'opt-flat-3-retries',
           label:
-            'Apply a single uniform 3-retry counter to every non-zero worker exit code and fail the entire release gate once retries exhaust.',
+            'Give every failed task the exact same 3-retry limit and fail the entire release check once 3 retries run out.',
           explanation:
-            'Normal 40% spot preemption bursts falsely fail healthy release gates while deterministic OOMs waste 3 full GPU runs.',
+            'Normal clusters of server interruptions falsely fail healthy launches, while broken prompts still waste 3 full GPU attempts.',
         },
         {
           id: 'opt-infinite-retry',
           label:
-            'Retry every failed shard indefinitely with exponential backoff until every prompt succeeds.',
+            'Keep retrying every failed chunk forever with longer waits until all tasks finish.',
           explanation:
-            'One deterministic 190k-token CUDA_OOM shard hangs the release gate indefinitely and burns GPU dollars in a loop.',
+            'One prompt that truly exceeds GPU memory loops forever and stalls the release check indefinitely.',
         },
       ],
-      expectedKeywords: ['taxonomy', 'spot_preempted', 'cuda_oom', 'bisect', 'dlq', 'code_error', 'retry'],
+      expectedKeywords: ['cause', 'separate', 'interrupt', 'split', 'memory', 'quarantine', 'bug', 'penalty'],
       staffPrinciple:
-        'Distinct failure taxonomy: `SPOT_PREEMPTED` re-queues immediately with zero retry penalty; `CUDA_OOM` automatically bisects the shard into smaller sub-batches (or escalates to high-VRAM pool); deterministic `CODE_ERROR` quarantines to DLQ after 2 attempts.',
+        'Distinguish server interruptions (re-queue free), memory crashes (split smaller or move to bigger GPUs), and real code bugs (quarantine quickly).',
     },
     {
-      badge: 'Deep Dive 2 • Anthropic Constraint Pivot',
-      title: 'Model-Weight Affinity vs. Strict Priority',
+      badge: 'Deep Dive 2 • Real-World Twist',
+      title: 'Avoiding 90-Second Model Reloads While Keeping Urgent Runs First',
       scenario:
-        'Loading a 150 GB model checkpoint from S3 takes 90 seconds per cold worker boot, and researchers submit 40,000 mixed-priority sweeps across multiple checkpoints.',
+        'Loading a 150 GB AI model onto a fresh worker takes 90 seconds, and researchers submit 40,000 low-priority test tasks across many different models right alongside urgent launch checks.',
       prompt:
-        'How do you stop workers from thrashing 90-second weight downloads while still guaranteeing urgent P0 release-gate shards run immediately?',
+        'How should the scheduler avoid wasting half its GPU time swapping giant model files while still running urgent launch checks right away?',
       strong: {
         id: 'opt-strong',
         label:
-          'Allow P0 release gates to preempt P2 sweeps immediately, while grouping equal-priority shards by checkpoint_sha256 (weight affinity) and speculatively duplicating the slowest final 2% of P0 stragglers onto On-Demand.',
+          'Always let urgent launch checks interrupt low-priority sweeps immediately, group equal-priority tasks by the same model file to keep weights loaded, and run the slowest final 2% of urgent tasks on guaranteed backup servers.',
         explanation:
-          'Staff+ choice: priority preemption protects release SLAs, weight affinity eliminates cold-boot thrashing, and speculative tail execution bounds stragglers.',
+          'Priority preemption protects launch deadlines, grouping by loaded model eliminates 90-second reload thrashing, and backup copies finish slow stragglers fast.',
       },
       distractors: [
         {
           id: 'opt-strict-fifo-global',
           label:
-            'Pull shards globally by submission timestamp regardless of which 150 GB checkpoint is already resident in GPU host memory.',
+            'Hand out tasks strictly in the order submitted regardless of which 150 GB model is already loaded on each GPU.',
           explanation:
-            'Workers spend half their lifetime downloading 150 GB weights back and forth across interleaved sweeps.',
+            'Workers spend half their time wiping and reloading 150 GB files back and forth across mixed sweeps.',
         },
         {
           id: 'opt-affinity-blocks-p0',
           label:
-            'Never preempt an active checkpoint batch so workers finish all 40,000 queued P2 shards for that model before switching to a P0 release gate.',
+            'Finish all 40,000 queued low-priority tasks for the currently loaded model before letting an urgent launch check take over.',
           explanation:
-            'A single huge P2 sweep starves an urgent P0 launch gate for hours.',
+            'One researcher’s massive experiment stalls an urgent safety launch gate for hours.',
         },
       ],
-      expectedKeywords: ['affinity', 'checkpoint_sha256', 'preempt', 'p0', 'p2', 'cold', 'speculative'],
+      expectedKeywords: ['urgent', 'priority', 'interrupt', 'group', 'same model', 'reload', 'straggler'],
       staffPrinciple:
-        'Model-weight affinity vs strict priority: allow P0 to preempt P2 immediately, while grouping equal-priority shards by `checkpoint_sha256` to avoid 90s cold weight thrashing.',
+        'Preempt low-priority runs for urgent launch gates immediately, group equal-priority tasks by already-loaded model weights, and hedge slow tail tasks on reserved capacity.',
     },
   ],
   25: [
     {
       badge: 'Deep Dive 1 • Core Trade-Off',
-      title: 'Co-Located Hidden-State Probes vs. External Classifiers',
+      title: 'Guarding Live Streaming Replies Without Doubling GPU Cost',
       scenario:
-        'You must guard 200k concurrent SSE token streams in real time against emerging harm without doubling your frontier LLM GPU fleet cost.',
+        'You need to watch 200,000 live streaming AI replies word-by-word for emerging harm without buying a second giant GPU fleet just for safety checking.',
       prompt:
-        'How do you score every generated token continuously at low GPU cost while reserving heavy deep classifiers only for risky streams?',
+        'How can you watch every generated word continuously at low cost while reserving heavy deep safety checking only for suspicious streams?',
       strong: {
         id: 'opt-strong',
         label:
-          'Run lightweight co-located hidden-state linear probes piggybacking on representations the LLM already computed (~20x cheaper) alongside Aho-Corasick PII scanning, escalating only the ~5% flagged streams to an incremental KV judge.',
+          'Run tiny fast probes that reuse the internal signals the main AI model already computed (~20x cheaper) alongside an instant exact-pattern secret scanner, sending only the ~5% flagged streams to a deeper safety judge.',
         explanation:
-          'Staff+ choice: reusing existing LLM activations cuts guardrail GPU overhead ~20x while preserving deep contextual inspection where needed.',
+          'Reusing work the main model already did keeps everyday safety costs tiny while still giving suspicious streams a deep contextual check.',
       },
       distractors: [
         {
           id: 'opt-external-every-token',
           label:
-            'Send the entire growing prompt + completion over HTTP to a standalone 7B external classifier GPU cluster after every single generated token.',
+            'Send the entire growing conversation over the network to a separate large external safety model after every single new word.',
           explanation:
-            'O(N^2) re-prefill across 200k streams requires more GPUs than the main LLM itself and destroys streaming throughput.',
+            'Re-reading the full text on every word across 200,000 live chats costs more GPUs than the main AI model itself and makes streaming stutter.',
         },
         {
           id: 'opt-post-stream-only',
           label:
-            'Stream all tokens directly to the user with zero inline checks and run an asynchronous classifier after the SSE stream finishes.',
+            'Send every word straight to the user with zero live checks and scan the transcript only after the answer finishes.',
           explanation:
-            'Dangerous CBRN instructions or leaked secrets are already rendered on the user’s screen before any guardrail reacts.',
+            'Harmful instructions or leaked secrets are already sitting on the user’s screen before any check even starts.',
         },
       ],
-      expectedKeywords: ['hidden', 'probe', 'co-located', 'kv', 'escalat', 'cost', 'aho-corasick'],
+      expectedKeywords: ['reuse', 'tiny', 'probe', 'cheap', 'escalat', '5%', 'deep', 'pattern'],
       staffPrinciple:
-        'Co-located hidden probes vs external classifier: hidden-state probes piggyback on representations the LLM already computed, cutting output-guardrail GPU cost ~20x while flagging suspicious streams early for the deeper KV judge.',
+        'Piggyback tiny fast probes on the main model’s existing signals for every stream and escalate only flagged streams to a deeper judge, cutting cost ~20x.',
     },
     {
-      badge: 'Deep Dive 2 • Anthropic Constraint Pivot',
-      title: 'Refusal-Context Awareness Inside the Holdback Buffer',
+      badge: 'Deep Dive 2 • Real-World Twist',
+      title: 'Stopping Output Filters From Chopping Polite Refusals Mid-Sentence',
       scenario:
-        'The model starts writing a safe refusal ("I cannot provide instructions for making sarin..."), and a naive output filter sees "sarin" at token 12 and falsely aborts the refusal.',
+        'The AI begins writing a completely safe refusal ("I cannot explain how to make a dangerous chemical..."), and a simple filter sees the scary keyword at word 10 and abruptly kills the reply.',
       prompt:
-        'How should your streaming output guardrail prevent false mid-sentence aborts on benign safety refusals without leaking unsafe tokens?',
+        'How should your live output guard avoid cutting off safe refusals mid-sentence while still guaranteeing zero unsafe words leak to the user?',
       strong: {
         id: 'opt-strong',
         label:
-          'Score (prompt + full partial completion) inside a 24-token holdback ring buffer so the contextual KV judge distinguishes safe refusals from actual harmful instructions before flushing or aborting.',
+          'Hold a tiny short lookahead buffer (about 24 tokens) before releasing words to the user and score the full context (prompt + reply so far) so the guard sees it is a polite refusal before flushing or cleanly replacing it.',
         explanation:
-          'Staff+ choice: contextual scoring over the 24-token lookahead buffer recognizes refusal framing while guaranteeing zero unverified unsafe bytes leak over SSE.',
+          'A tiny lookahead buffer adds barely noticeable delay, lets the judge understand refusal context, and guarantees zero unsafe bytes leave the server.',
       },
       distractors: [
         {
           id: 'opt-keyword-abort',
           label:
-            'Immediately terminate any SSE stream the instant a high-severity hazard keyword appears in the token stream.',
+            'Cut off any live stream the instant a sensitive hazard word appears anywhere in the reply.',
           explanation:
-            'Chops benign refusals, educational warnings, and safety discussions mid-sentence—spiking false abort rates.',
+            'Chops safe refusals, safety warnings, and educational discussions mid-sentence—frustrating everyday users.',
         },
         {
           id: 'opt-flush-then-retract',
           label:
-            'Flush tokens immediately with zero holdback buffer for lowest latency and send a client-side delete_message SSE event if a violation is detected later.',
+            'Send every word immediately with zero buffer for top speed, and send a "delete message" signal afterward if it turns out to be unsafe.',
           explanation:
-            'Once unsafe bytes leave the server socket, curl/API clients already captured them—client-side retraction provides zero safety.',
+            'Once unsafe text leaves your server, API scripts and logs have already saved it—asking the UI to hide it later offers zero real protection.',
         },
       ],
-      expectedKeywords: ['refusal', 'context', '24-token', 'holdback', 'buffer', 'partial', 'abort'],
+      expectedKeywords: ['buffer', 'hold', '24', 'context', 'refusal', 'before', 'release', 'leak'],
       staffPrinciple:
-        "Refusal-context awareness: scoring `(prompt + full partial completion)` inside the 24-token buffer ensures benign refusals ('I cannot explain how to synthesize...') aren't chopped mid-sentence.",
+        'Hold a tiny lookahead buffer and score the prompt plus partial reply in context so safe refusals flow smoothly while unsafe words never leave the server.',
     },
   ],
   26: [
     {
       badge: 'Deep Dive 1 • Core Trade-Off',
-      title: 'Control-Plane Independent Emergency Kill-Switch',
+      title: 'Emergency Rollback That Still Works When the Control System Is Down',
       scenario:
-        'A broken safety policy rollout coincides with a regional Kubernetes control-plane and config-DB outage right when on-call needs a <30s global rollback.',
+        'A bad safety rule update breaks production at the exact same moment the main control system and settings database go down, and on-call needs a global rollback in under 30 seconds.',
       prompt:
-        'How should you architect the emergency Last-Known-Good (LKG) kill-switch so rollbacks succeed in <30s even during a total control-plane outage?',
+        'How should you build the emergency rollback switch so servers revert to the last known good rules in under 30 seconds even during a full control-system outage?',
       strong: {
         id: 'opt-strong',
         label:
-          'Host the signed kill-switch pointer on static multi-region S3 / Edge KV with zero dynamic DB or controller dependency, and record the rolled-back bundle_sha in quarantined_bundle_shas so CD cannot redeploy it.',
+          'Store the signed emergency rollback flag as a simple static file replicated across regions (zero dependency on the main database or control servers), keep the last-good bundle locally on every server, and blocklists the bad version so automated deploys cannot re-push it.',
         explanation:
-          'Staff+ choice: static data-plane rollback works when everything dynamic is down, and quarantine stops CI/CD auto-retry loops from re-breaking prod.',
+          'A static read-only switch works even when every dynamic control service is down, and quarantining the broken version stops auto-deploy loops from re-breaking production.',
       },
       distractors: [
         {
           id: 'opt-gitops-rollback',
           label:
-            'Trigger rollbacks by reverting the Git commit and waiting for the CI/CD pipeline and Kubernetes admission controller to redeploy pods.',
+            'Revert the code commit and wait for automated build pipelines and cluster controllers to roll out fresh servers.',
           explanation:
-            'Takes 5–15 minutes on a good day and fails completely if CI, Git, or the control plane is degraded.',
+            'Takes 5–15 minutes even on a healthy day and fails completely when build tools or control servers are down.',
         },
         {
           id: 'opt-db-flag-only',
           label:
-            'Store the kill-switch flag in the primary control-plane PostgreSQL database queried synchronously by edge routers.',
+            'Keep the rollback switch inside the main control database that front-door servers query live.',
           explanation:
-            'A control-plane DB outage blocks on-call from flipping the kill-switch right when it is needed most.',
+            'When the control database goes down, on-call is locked out of flipping the emergency switch right when they need it most.',
         },
       ],
-      expectedKeywords: ['static', 's3', 'edge kv', 'lkg', 'quarantine', 'control-plane', '30s'],
+      expectedKeywords: ['static', 'separate', 'independent', 'local', 'backup', 'quarantine', '30'],
       staffPrinciple:
-        'Control-plane independence: hosting the Kill-Switch flag on static multi-region S3/Edge KV with zero dynamic DB/controller dependency guarantees emergency rollback works even during a total control-plane outage.',
+        'Host the emergency rollback flag on static, control-plane-independent storage with local last-known-good backups and bad-version quarantine so rollbacks work in under 30 seconds.',
     },
     {
-      badge: 'Deep Dive 2 • Anthropic Constraint Pivot',
-      title: 'Catching Silent Fail-Open Policy Regressions',
+      badge: 'Deep Dive 2 • Real-World Twist',
+      title: 'Catching a Bad Rule Update That Silently Stops Blocking Harm',
       scenario:
-        'A bad policy bundle passes JSON syntax checks and lowers p99 latency, yet silently disables CBRN detection due to a renamed enum string ("cbrn" vs. "CBRN").',
+        'A new policy file passes syntax checks and even makes responses faster—yet a typo in a category name silently disables blocking for a critical harm category.',
       prompt:
-        'Why do standard SRE latency and error alerts stay GREEN here, and what automated safeguard catches silent fail-open within seconds?',
+        'Why do normal uptime and speed alerts stay green here, and what automated test catches silent safety failures within seconds?',
       strong: {
         id: 'opt-strong',
         label:
-          'Run embedded pre-flight Golden Harm test probes before a pod accepts traffic plus continuous synthetic canary harm probes that fail loudly and halt rollout the instant expected blocks drop.',
+          'Run built-in known-harmful test prompts on every server before it takes live traffic AND continuously during small 1% rollouts, automatically halting and reverting the moment expected blocks drop.',
         explanation:
-          'Staff+ choice: active known-bad probes verify actual safety enforcement behavior rather than mere HTTP 200 / latency health.',
+          'Active known-harmful probes test whether safety blocking actually works—not just whether servers respond quickly without crashing.',
       },
       distractors: [
         {
           id: 'opt-sre-5xx-canary',
           label:
-            'Promote the 1% canary automatically whenever HTTP 5xx rate stays below 0.1% and p99 latency improves.',
+            'Promote the 1% test rollout to 100% automatically whenever crash rates stay under 0.1% and response speed looks good.',
           explanation:
-            'A silently disabled classifier is fast and returns HTTP 200—standard SRE alerts will happily roll it out to 100% of traffic.',
+            'A silently disabled filter is fast and never crashes—standard uptime alerts will happily roll it out to everyone.',
         },
         {
           id: 'opt-json-schema-only',
           label:
-            'Rely on CI JSON schema linting and static unit tests without runtime canary safety probes.',
+            'Rely solely on pre-deploy formatting checks and unit tests without running live safety test prompts during rollout.',
           explanation:
-            'Schema lints rarely catch subtle runtime enum/string normalization mismatches between policy bundles and deployed C++/Rust/Python engines.',
+            'Formatting checks miss real-world mismatches between updated rule names and what running servers actually expect.',
         },
       ],
-      expectedKeywords: ['golden', 'harm', 'probe', 'fail-open', 'canary', 'pre-flight', 'silent'],
+      expectedKeywords: ['known', 'harmful', 'probe', 'canary', 'before', 'block', 'silent', 'halt'],
       staffPrinciple:
-        'Catching silent fail-open regressions: standard SRE error/latency alerts look GREEN when a bug disables a safety category! Embedded pre-flight + continuous synthetic Golden Harm probes fail loudly within seconds.',
+        'Standard speed and error alerts stay green during silent fail-open bugs—run pre-flight and continuous known-harmful test probes to halt broken rollouts in seconds.',
     },
   ],
   27: [
     {
       badge: 'Deep Dive 1 • Core Trade-Off',
-      title: 'CRP vs. Contraction Hierarchies for Live Traffic',
+      title: 'Fast Continent-Wide Routes That Still Update for Live Traffic',
       scenario:
-        'A planetary navigation engine serves millisecond continent-scale routes while ingesting live traffic speeds and sudden road closures every 60 seconds.',
+        'A global navigation system must calculate routes across a continent in milliseconds while updating road speeds and sudden bridge closures every minute.',
       prompt:
-        'Why choose Customizable Route Planning (CRP) over classic Contraction Hierarchies (CH) when road edge weights change every minute?',
+        'How should the routing graph stay instant at query time without needing hours of rebuilding every time live traffic speeds change?',
       strong: {
         id: 'opt-strong',
         label:
-          'CRP separates slow graph topology partitioning from fast metric customization (<100ms per tile), whereas classic CH takes hours to rebuild shortcuts whenever live traffic weights shift.',
+          'Separate unchanging road layout from changing travel times: divide the map into nested regions once, and recalculate fast boundary shortcuts only inside the specific map tiles where traffic changed (taking under 100ms per tile).',
         explanation:
-          'Staff+ choice: CRP preserves millisecond queries while allowing real-time traffic updates and instant closure customization.',
+          'Splitting map structure from live traffic weights keeps cross-country queries millisecond-fast while absorbing road closures in under a second.',
       },
       distractors: [
         {
           id: 'opt-live-dijkstra',
           label:
-            'Run plain A* / Dijkstra directly over the raw unpartitioned road graph on every route request so live edge weights take effect immediately.',
+            'Run a plain step-by-step shortest-path search over raw road intersections on every driver request so live speeds apply immediately.',
           explanation:
-            'Cross-continent raw Dijkstra touches millions of edges and takes seconds per query, unable to serve millions of QPS.',
+            'Exploring millions of raw road intersections per query takes seconds per driver and collapses under millions of users.',
         },
         {
           id: 'opt-daily-ch-rebuild',
           label:
-            'Use classic Contraction Hierarchies rebuilt nightly and ignore live traffic closures until the next overnight build.',
+            'Precompute one rigid global shortcut graph overnight and wait until tomorrow’s rebuild to reflect live traffic jams.',
           explanation:
-            'Leaves drivers routed directly into closed bridges and fresh accidents for up to 24 hours.',
+            'Keeps routing drivers straight into newly closed bridges and sudden accidents for up to 24 hours.',
         },
       ],
-      expectedKeywords: ['crp', 'contraction', 'partition', 'customiz', 'tile', 'traffic', '100ms'],
+      expectedKeywords: ['separate', 'layout', 'traffic', 'tile', 'region', 'shortcut', 'update', 'fast'],
       staffPrinciple:
-        'CRP (Customizable Route Planning) vs Contraction Hierarchies: standard CH is slightly faster at query time but takes hours to rebuild when edge weights change; CRP separates topology partitioning from live metric customization (<100ms per tile), making live traffic seamless.',
+        'Separate static map partitioning from fast per-tile traffic weight updates so continent-wide routes stay millisecond-fast while reacting to live closures immediately.',
     },
     {
-      badge: 'Deep Dive 2 • Anthropic Constraint Pivot',
-      title: 'Adaptive Rerouting & Anti-Herding Detours',
+      badge: 'Deep Dive 2 • Real-World Twist',
+      title: 'Rerouting 50,000 Drivers Without Gridlocking One Side Street',
       scenario:
-        'A highway bridge collapses and 50,000 active drivers need instant detours—sending all 50,000 onto the exact same 2-lane side street would instantly gridlock the detour.',
+        'A major highway bridge suddenly closes and 50,000 active drivers need detours—sending everyone onto the same single 2-lane backroad would instantly turn the detour into a parking lot.',
       prompt:
-        'How do you identify ONLY the affected active sessions efficiently and avoid Braess/herding gridlock on alternate routes?',
+        'How do you find ONLY the affected active drivers efficiently and avoid jamming one detour road?',
       strong: {
         id: 'opt-strong',
         label:
-          'Maintain a tile_id -> active_route_ids inverted index to recompute ONLY impacted routes, and probabilistically split rerouted vehicles across top-k detours weighted by remaining road capacity.',
+          'Keep a reverse lookup from each map tile to active trips crossing it so you only recalculate impacted drivers, and spread those drivers across several good backup routes weighted by each road’s spare capacity.',
         explanation:
-          'Staff+ choice: tile-indexed rerouting scales cleanly from 50M sessions, and capacity-weighted splitting prevents oscillating detour traffic jams.',
+          'Tile-based lookup avoids recalculating 50 million unaffected trips, and capacity-weighted splitting prevents detour herding jams.',
       },
       distractors: [
         {
           id: 'opt-recompute-all-50m',
           label:
-            'Broadcast the bridge closure to all 50M active mobile clients and have every phone recompute its single shortest-ETA path simultaneously.',
+            'Notify all 50 million active phones to immediately ask for the single fastest alternate route at the same moment.',
           explanation:
-            'Slams routing servers with 50M redundant queries and dumps all 50,000 affected cars onto the exact same #1 backroad.',
+            'Overwhelms routing servers with 50 million redundant requests and funnels all 50,000 affected cars onto the exact same backroad.',
         },
         {
           id: 'opt-poll-every-10m',
           label:
-            'Have clients poll for updated routes every 10 minutes and deterministically assign everyone to the lowest current travel time.',
+            'Let phones check for route updates every 10 minutes and send everyone onto whichever single road currently looks quickest.',
           explanation:
-            '10-minute lag traps thousands of drivers at the bridge and deterministic shortest-path routing still triggers herding oscillation.',
+            'Ten minutes is too slow for sudden closures, and sending everyone to one "quickest" road still creates repeating traffic jams.',
         },
       ],
-      expectedKeywords: ['tile_id', 'inverted', 'anti-herding', 'capacity', 'top-k', 'probabilistic', 'braess'],
+      expectedKeywords: ['reverse', 'lookup', 'tile', 'affected', 'spread', 'backup', 'capacity', 'jam'],
       staffPrinciple:
-        'Anti-herding: probabilistically splitting rerouted vehicles across top-k detours weighted by remaining road capacity prevents turning a side street into a parking lot.',
+        'Index active routes by map tile to reroute only impacted drivers, and split detours across multiple backup roads by spare capacity to prevent herding jams.',
     },
   ],
   28: [
     {
       badge: 'Deep Dive 1 • Core Trade-Off',
-      title: 'Hardware Enclave Attestation vs. Plain IAM RBAC',
+      title: 'Hardware-Verified Code Locks vs. Plain Account Permissions',
       scenario:
-        'Your high-risk harm dataset vault stores CBRN/cyber holdout benchmarks that must never be readable by compromised CI jobs, root host admins, or unapproved images.',
+        'Your high-risk safety benchmark vault holds sensitive test prompts that must stay unreadable even if a build script or server admin account is compromised.',
       prompt:
-        'Why is plain IAM RBAC insufficient to protect the vault, and how does hardware attestation close the gap?',
+        'Why are normal account permissions not enough for this vault, and how does hardware-verified execution close the gap?',
       strong: {
         id: 'opt-strong',
         label:
-          'Bind KMS decrypt key policies directly to hardware-signed Nitro Enclave PCR0 image measurements (plus >=50 bucket aggregation minimums) so even a compromised admin running a modified Docker image gets AccessDenied.',
+          'Lock decryption keys so they ONLY release inside a hardware-isolated secure sandbox proving its exact approved code fingerprint—and only return aggregate scores over groups of 50+ prompts so individual prompts cannot be guessed.',
         explanation:
-          'Staff+ choice: cryptographic PCR0 attestation binds decryption keys to exact audited code bytes rather than mutable IAM roles alone.',
+          'Binding keys to verified code bytes means even a compromised admin running a tweaked script gets blocked, and group minimums prevent prompt extraction.',
       },
       distractors: [
         {
           id: 'opt-iam-role-only',
           label:
-            'Restrict S3 bucket access via a dedicated CI IAM role and trust the CI container to delete plaintext prompts from /tmp after grading.',
+            'Protect the files with a dedicated build-server role and ask the test script to delete temporary decrypted files when done.',
           explanation:
-            'Any compromised CI script or admin with role assumption can print or exfiltrate the decrypted holdout dataset.',
+            'Any compromised build script or admin who borrows that role can print or copy the entire secret dataset.',
         },
         {
           id: 'opt-return-per-prompt-scores',
           label:
-            'Keep datasets encrypted inside an enclave but return exact per-prompt pass/fail scores and snippets so researchers can debug failures.',
+            'Keep prompts encrypted inside a locked sandbox, but output individual pass/fail scores and snippets per prompt so engineers can debug failures.',
           explanation:
-            'Creates a query-oracle leak allowing repeated runs to reconstruct restricted prompts or overfit directly to the holdout set.',
+            'Repeated per-prompt feedback lets attackers or overfitting pipelines probe and reconstruct the secret holdout prompts.',
         },
       ],
-      expectedKeywords: ['pcr0', 'nitro', 'attestation', 'kms', 'enclave', 'bucket', 'oracle'],
+      expectedKeywords: ['hardware', 'fingerprint', 'verified', 'key', 'sandbox', 'aggregate', '50', 'group'],
       staffPrinciple:
-        'Hardware attestation vs plain IAM RBAC: IAM policies can be modified by a compromised admin; KMS policies bound to hardware-signed Nitro `PCR0` measurements ensure even a compromised CI job running a modified Docker image gets `AccessDenied`.',
+        'Bind decryption keys to hardware-verified code measurements inside an isolated sandbox and report only group-level aggregates (50+ items) to block both theft and probing.',
     },
     {
-      badge: 'Deep Dive 2 • Anthropic Constraint Pivot',
-      title: 'Zero-Downtime Enclave Patching Across PCR0 Changes',
+      badge: 'Deep Dive 2 • Real-World Twist',
+      title: 'Patching Secure Sandbox Software Without Breaking Tonight’s Launch',
       scenario:
-        'A legitimate security patch updates the enclave Linux kernel, changing its cryptographic PCR0 hash right before tonight’s RSP launch gate.',
+        'A routine security update patches the sandbox’s operating system, changing its verified code fingerprint right before tonight’s required safety launch check.',
       prompt:
-        'How do you roll out enclave OS/kernel patches smoothly without breaking KMS decryption or weakening attestation security?',
+        'How should your vault handle security patches smoothly without breaking decryption keys or weakening security?',
       strong: {
         id: 'opt-strong',
         label:
-          'Use reproducible enclave builds so security reviews and pre-approves the exact next PCR0 into KMS allowed_enclave_pcr0s before rollout, then retires the old hash once migration completes.',
+          'Use repeatable builds so the security team can compute, review, and pre-approve the new code fingerprint into the key’s allowlist BEFORE rollout—then remove the old fingerprint once all runners switch over.',
         explanation:
-          'Staff+ choice: deterministic builds + dual-PCR0 transition window preserve strict attestation while making security patching routine and zero-downtime.',
+          'Pre-approving the exact next verified fingerprint keeps strict security active throughout the transition with zero downtime.',
       },
       distractors: [
         {
           id: 'opt-wildcard-pcr0',
           label:
-            'Replace strict PCR0 matching in the KMS policy with a wildcard during patch windows so updated kernels boot smoothly.',
+            'Temporarily turn off code fingerprint checking during maintenance windows so patched sandboxes start cleanly.',
           explanation:
-            'Opens a wide window where any unsigned or tampered enclave binary can request decryption keys from KMS.',
+            'Opens a wide gap where any unauthorized or tampered binary can grab decryption keys.',
         },
         {
           id: 'opt-freeze-kernel',
           label:
-            'Freeze the enclave Linux kernel permanently and skip OS security patches so PCR0 never changes.',
+            'Freeze the sandbox operating system permanently and skip OS security updates so the fingerprint never changes.',
           explanation:
-            'Leaves known kernel vulnerabilities unpatched inside the highest-sensitivity security boundary.',
+            'Leaves known operating system vulnerabilities unpatched inside your highest-security vault.',
         },
       ],
-      expectedKeywords: ['reproducible', 'pcr0', 'pre-approve', 'allowed', 'rollout', 'retire', 'kms'],
+      expectedKeywords: ['repeatable', 'pre-approve', 'allowlist', 'before', 'fingerprint', 'retire', 'old'],
       staffPrinciple:
-        "Smooth enclave patching: reproducible builds let security pre-approve the next enclave image's `PCR0` into `allowed_enclave_pcr0s` before rollout so kernel updates never break RSP launch gates.",
+        'Use reproducible builds to pre-approve the next sandbox code fingerprint before rollout, then retire the old one afterward for zero-downtime patching.',
     },
   ],
   29: [
     {
       badge: 'Deep Dive 1 • Core Trade-Off',
-      title: 'Technical Cryptographic Gating vs. Procedural Sign-Off',
+      title: 'Enforcing Launch Safety Checks Technically Instead of by Honor System',
       scenario:
-        'Under Anthropic’s Responsible Scaling Policy (RSP), no frontier checkpoint or fine-tuned LoRA may enter production without passing ASL capability and safeguard gates.',
+        'Company safety policy requires that no new frontier model or fine-tuned adapter can ever reach production without passing capability and safeguard checks.',
       prompt:
-        'How do you make deploying an un-gated checkpoint or unreviewed LoRA technically impossible rather than a manual checklist?',
+        'How do you make deploying an untested model or adapter technically impossible instead of relying on manual checklists?',
       strong: {
         id: 'opt-strong',
         label:
-          'Bind serving cluster Admission Controllers to verify HSM-signed RSPLaunchCertificates (covering exact checkpoint + LoRA SHA-256 hashes and Merkle dossier) and generate System Card metrics programmatically from the same dossier.',
+          'Require serving clusters to verify a tamper-proof signed launch certificate covering both the exact base model and any fine-tuned adapter fingerprints before loading weights, and generate public safety reports directly from that same signed evidence bundle.',
         explanation:
-          'Staff+ choice: cryptographic admission enforcement removes human error and ensures public System Card disclosures match exact gating evidence.',
+          'Automated signature checks at cluster entry stop accidental or rushed deploys cold, and deriving public reports from the same evidence prevents discrepancies.',
       },
       distractors: [
         {
           id: 'opt-slack-checklist',
           label:
-            'Require a Slack approval thread and Google Doc sign-off from safety leads before engineers manually update the production model URI.',
+            'Require safety leads to post an approval message in team chat before engineers manually paste the new model link into production config.',
           explanation:
-            'Procedural checklists cannot stop a typo, hurried hotfix, or rogue CI script from pushing an un-gated checkpoint or LoRA.',
+            'Manual checklists cannot catch a copy-paste typo, hurried hotfix, or rogue deploy script pushing an unreviewed model.',
         },
         {
           id: 'opt-base-weight-only',
           label:
-            'Verify cryptographic signatures on base model weights only and allow LoRA adapters to hot-load freely for faster iteration.',
+            'Check signed certificates on base models only, while letting small fine-tuned adapters deploy freely for speed.',
           explanation:
-            'Fine-tuned LoRA adapters can unlock dangerous capabilities or strip safety refusals completely—bypassing the base gate.',
+            'A small fine-tuned adapter can undo safety refusals or unlock risky capabilities completely—skipping checks on adapters defeats the gate.',
         },
       ],
-      expectedKeywords: ['admission', 'hsm', 'signed', 'certificate', 'lora', 'merkle', 'system card'],
+      expectedKeywords: ['signed', 'certificate', 'verify', 'cluster', 'adapter', 'fingerprint', 'automatic'],
       staffPrinciple:
-        'Technical vs procedural gating: binding serving cluster Admission Controllers to HSM-signed certificates makes accidental deployment of an un-gated checkpoint or unreviewed LoRA technically impossible.',
+        'Enforce tamper-proof signed certificates covering both base weights and adapters at the serving cluster entry gate, and build public reports from that exact evidence.',
     },
     {
-      badge: 'Deep Dive 2 • Anthropic Constraint Pivot',
-      title: 'Post-Launch Capability Drift & Fast Certificate Revocation',
+      badge: 'Deep Dive 2 • Real-World Twist',
+      title: 'Handling New Post-Launch Techniques That Boost Risky Capabilities',
       scenario:
-        'Two weeks after launch, an academic paper publishes a new agent scaffolding technique that dramatically boosts cyber capability on an already-deployed production checkpoint.',
+        'Two weeks after launch, a public research paper reveals a new prompting harness that dramatically boosts cyber capabilities on a model already live in production.',
       prompt:
-        'How does your RSP architecture handle post-launch elicitation breakthroughs without waiting months for the next model generation?',
+        'How should your launch-gating system respond to post-launch breakthroughs without waiting months for the next model release?',
       strong: {
         id: 'opt-strong',
         label:
-          'Issue time-bounded RSP certificates, trigger continuous re-evals whenever new elicitation scaffolds emerge, and enforce a fast Certificate Revocation List (CRL) so clusters automatically escalate safeguards or block revoked tiers.',
+          'Give launch certificates short expiration windows, automatically re-test live models whenever new prompting techniques appear, and keep a fast revocation list so clusters automatically tighten safeguards or block revoked setups.',
         explanation:
-          'Staff+ choice: time-bounded certs + CRL + scaffold re-evals turn RSP compliance into a continuous post-launch control loop.',
+          'Expiring certificates plus fast revocation turn safety gating into a live ongoing safeguard rather than a one-time pre-launch stamp.',
       },
       distractors: [
         {
           id: 'opt-perpetual-cert',
           label:
-            'Issue permanent lifetime launch certificates once pre-launch evals pass and defer new scaffolding tests to the next major model release.',
+            'Issue permanent lifetime launch approvals once pre-launch tests pass and save new prompting tests for the next major release.',
           explanation:
-            'Leaves a deployed production model operating under outdated ASL-2 safeguards after its effective capability crosses ASL-3.',
+            'Leaves a live production model running under outdated safeguards after its real-world capability has already jumped.',
         },
         {
           id: 'opt-manual-fleet-restart',
           label:
-            'Keep launch certificates valid indefinitely and rely on cluster operators to manually SSH into regions to swap policies during emergencies.',
+            'Keep approvals valid forever and ask on-call engineers to log into regional servers by hand to swap settings during emergencies.',
           explanation:
-            'Slow, error-prone manual intervention fails globally consistent enforcement when fast escalation is required.',
+            'Manual edits across global regions are slow, inconsistent, and prone to human mistakes under pressure.',
         },
       ],
-      expectedKeywords: ['time-bounded', 'crl', 'revocation', 're-eval', 'scaffold', 'drift', 'post-launch'],
+      expectedKeywords: ['expir', 're-test', 'revocation', 'fast', 'escalat', 'post-launch', 'continuous'],
       staffPrinciple:
-        'Post-launch drift protection: time-bounded certificates + continuous re-evals when new elicitation scaffolds emerge + a fast CRL let Anthropic escalate safeguards post-launch without waiting for the next model generation.',
+        'Issue time-limited certificates, continuously re-test against new techniques, and maintain a fast revocation list so live safeguards can escalate quickly.',
     },
   ],
   30: [
     {
       badge: 'Deep Dive 1 • Core Trade-Off',
-      title: 'Containing the 3 Catastrophic Platform Risks',
+      title: 'Containing the 3 Biggest Platform-Wide Catastrophes',
       scenario:
-        'Your unified Safeguards Evals & Enforcement Platform links offline RSP gating, sovereign real-time serving, async abuse graphs, and emergency governance globally.',
+        'Your unified safety platform ties together pre-launch gating, live regional serving, background abuse detection, and emergency controls worldwide.',
       prompt:
-        'Which structural guardrails must operate together to contain silent fail-open, mass false-refusal outages, and train/eval holdout contamination simultaneously?',
+        'What three independent safeguards must work together to stop silent filter failure, mass false lockouts, and secret test-set contamination?',
       strong: {
         id: 'opt-strong',
         label:
-          'Combine Golden Harm pre-flight probes (stops silent fail-open), paired 1% canary + ban velocity breaker + static <30s LKG kill-switch (stops mass false refusals), and Nitro PCR0 holdouts + cluster-first splits (stops contamination).',
+          'Pair continuous known-harmful test probes (stops silent fail-open), tiny 1% rollouts + ban speed caps + static 30-second emergency rollback (stops mass false lockouts), and hardware-locked vaults + cluster-first splits (stops contamination).',
         explanation:
-          'Staff+ choice: each catastrophic failure mode gets an independent, structural, control-plane-resilient defense.',
+          'Giving each major failure mode its own structural, independent safeguard ensures one bug can never take down multiple protections at once.',
       },
       distractors: [
         {
           id: 'opt-single-control-plane',
           label:
-            'Centralize all gating, real-time classification, abuse enforcement, and kill-switch logic into one unified global control plane to simplify operations.',
+            'Merge launch gating, live filtering, abuse bans, and emergency rollbacks into one unified global control system so everything is easier to manage.',
           explanation:
-            'Couples all four planes into one shared blast radius—a single bug or control-plane outage disables serving AND rollbacks together.',
+            'Putting every safeguard in one shared system means one bug or control outage breaks live filtering and emergency rollbacks at the exact same time.',
         },
         {
           id: 'opt-global-log-lake',
           label:
-            'Stream all raw global prompts and holdout evals into one US analytics warehouse so a single detector can monitor every risk.',
+            'Copy all raw global prompts and holdout tests into one central US analytics store so one monitoring team can watch everything.',
           explanation:
-            'Violates regional data sovereignty and breaks the cryptographic isolation protecting holdout safety datasets.',
+            'Violates regional privacy boundaries and destroys the strict isolation protecting secret safety benchmarks.',
         },
       ],
-      expectedKeywords: ['golden', 'canary', 'velocity', 'kill-switch', 'pcr0', 'cluster-first', 'blast'],
+      expectedKeywords: ['probe', 'canary', 'speed cap', 'rollback', 'vault', 'cluster', 'independent'],
       staffPrinciple:
-        'Containing the 3 catastrophic risks: Golden Harm pre-flight probes stop silent fail-open; paired 1% canary + ban velocity breaker + static <30s LKG kill-switch stop mass false-refusal outages; Nitro PCR0 holdouts + cluster-first train/eval splits stop contamination.',
+        'Give each catastrophic risk its own independent safeguard: known-harmful probes, capped rollouts with static <30s rollback, and isolated vaults with cluster-first splits.',
     },
     {
-      badge: 'Deep Dive 2 • Anthropic Constraint Pivot',
-      title: 'Breaking Correlated Model-Family Blind Spots',
+      badge: 'Deep Dive 2 • Real-World Twist',
+      title: 'Breaking Shared Blind Spots Across Filters and Graders',
       scenario:
-        'Both your production safety classifier AND your offline LLM-as-a-judge are distilled from the same base model family—creating a correlated blind spot on a new non-English jailbreak.',
+        'Both your live safety filter AND your offline automated grader come from the same base AI model family—so both miss the exact same non-English attack.',
       prompt:
-        'How do you architecturally eliminate correlated blind spots across production filters and offline safety evaluations?',
+        'How do you architecturally eliminate shared blind spots between live production filters and offline safety evaluations?',
       strong: {
         id: 'opt-strong',
         label:
-          'Enforce model-family diversity: pair production classifiers with cross-family offline meta-graders, dedicated 30% unbiased human audit slices, and external red-teaming (e.g., AISI) feeding a 24h incident-to-eval flywheel.',
+          'Require diversity across safety checks: back up live filters with offline auditors from a different model family, unbiased human review slices (~30%), and independent external red-teamers feeding new attacks back into tests within 24 hours.',
         explanation:
-          'Staff+ choice: independent model families + human ground truth + external red teams break monoculture blind spots across languages and attack classes.',
+          'Independent model families, real human audits, and outside red-teamers break monoculture blind spots across languages and novel attack styles.',
       },
       distractors: [
         {
           id: 'opt-same-family-ensemble',
           label:
-            'Ensemble 5 checkpoints distilled from the same base model family with different prompts and take a majority vote.',
+            'Run 5 slightly different versions from the same base model family with different instructions and take a majority vote.',
           explanation:
-            'Same-family ensembles share tokenization and pre-training blind spots on low-resource languages, creating false consensus.',
+            'Models from the same family share the same underlying language and training blind spots, giving false confidence.',
         },
         {
           id: 'opt-english-translate-only',
           label:
-            'Auto-translate non-English prompts into English using the same base model before scoring with the primary judge.',
+            'Translate non-English prompts into English using the same base model before checking them with the main grader.',
           explanation:
-            'Translation by the same model can strip subtle adversarial nuances or miss culturally encoded harms.',
+            'Translation by the same model often smooths over cultural context or coded wording, hiding the actual harm.',
         },
       ],
-      expectedKeywords: ['correlated', 'cross-family', 'meta-grader', 'human', 'audit', 'aisi', 'diversity'],
+      expectedKeywords: ['different', 'family', 'human', 'external', 'red-team', 'diverse', 'blind spot'],
       staffPrinciple:
-        'Breaking correlated blind spots: never let production classifiers and offline graders share a single model family without cross-family meta-graders, 30% unbiased human audit slices, and external AISI red-teaming.',
+        'Break shared blind spots by pairing live filters with different-family offline graders, unbiased human audits, and external red-teamers feeding a fast feedback loop.',
     },
   ],
 };

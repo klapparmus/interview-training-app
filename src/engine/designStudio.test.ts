@@ -85,39 +85,42 @@ describe('designStudio engine', () => {
     expect(diff.coveragePct).toBe(100);
   });
 
-  it('generates 2 semantically aligned Staff+ probes on Day 1 without mid-word truncation', () => {
+  it('generates 2 semantically aligned plain-English probes on Day 1 without mid-word truncation', () => {
     const probes = buildStaffProbes(day1Design);
     expect(probes).toHaveLength(2);
     expect(probes[0].options).toHaveLength(3);
     expect(probes[1].options.filter((o) => o.isStrong)).toHaveLength(1);
 
-    // Day 1 Probe 2 must match the 100k-token padding attack to overlapping chunking!
-    expect(probes[1].scenario).toMatch(/100k-token/i);
+    // Day 1 Probe 2 must match the 100,000-word padding attack to overlapping windows!
+    expect(probes[1].scenario).toMatch(/100,000-word/i);
     const strongPivotOpt = probes[1].options.find((o) => o.isStrong)!;
-    expect(strongPivotOpt.label).toMatch(/2k-token windows/i);
+    expect(strongPivotOpt.label).toMatch(/overlapping windows/i);
     expect(strongPivotOpt.label).not.toMatch(/…$/);
 
-    // Day 1 Probe 1 must align its title and question with cache poisoning protection!
-    expect(probes[0].title).toMatch(/cache poisoning/i);
-    expect(probes[0].prompt).toMatch(/decision cache.*stale ALLOW/i);
+    // Day 1 Probe 1 must align its title and question with fresh cached decisions!
+    expect(probes[0].title).toMatch(/cached decisions/i);
+    expect(probes[0].prompt).toMatch(/shared cache.*outdated/i);
     const strongMechOpt = probes[0].options.find((o) => o.isStrong)!;
-    expect(strongMechOpt.label).toMatch(/policy_version/i);
+    expect(strongMechOpt.label).toMatch(/rule version.*fingerprint/i);
     expect(strongMechOpt.label).not.toMatch(/…$/);
 
     const feedback = evaluateProbeDefense(
       probes[1],
       strongPivotOpt.id,
-      'Overlapping 2k-token chunking adds ~15% compute trade-off, mitigated by bounding batch concurrency and short-circuiting on high-confidence blocks.',
+      'Splitting into overlapping windows adds a small extra compute trade-off, mitigated by running slices in parallel and stopping early on a clear block.',
     );
     expect(feedback.verdict).toBe('strong');
 
     const trapOpt = probes[1].options.find((o) => !o.isStrong)!;
-    const trapFeedback = evaluateProbeDefense(probes[1], trapOpt.id, 'just fail open');
+    const trapFeedback = evaluateProbeDefense(probes[1], trapOpt.id, 'skip scanning');
     expect(trapFeedback.verdict).toBe('needs_sharpening');
   });
 
-  it('guarantees curated bespoke probes, zero truncation, and unique distractors across all 30 days', () => {
+  it('guarantees curated bespoke probes, zero truncation, zero vendor jargon, and unique distractors across all 30 days', () => {
     expect(allDays).toHaveLength(30);
+    const forbiddenVendorOrJargon =
+      /\b(Redis|Kafka|PostgreSQL|Postgres|ClickHouse|Flink|Spark|Firecracker|Docker|QEMU|Nitro|Kubernetes|Prometheus|Iceberg|RocksDB|Yjs|GraphFrames|Spanner|gVisor|S3|AWS|Google Maps|Cloudflare|Envoy|Nginx|KMS|HSM|IAM|mTLS|gRPC|HNSW|Roaring|DiskANN|Aho-Corasick|mSPRT|CUPED|Winsorization|Mercator|Contraction Hierarchies|Braess|Louvain|SimHash|MinHash|Count-Min|Gorilla|LSM|eBPF|seccomp|cgroup|virtio-rng|overlayfs|PCR0|WORM|Anycast|GeoDNS|BGP|RDMA|NVLink|ZSET|Lua|Trie|Viterbi|HMM|ASOF|IPS|RRF|BM25|QPS|RPS|p99|TPOT|TTFT|HBM|SLA|SLO|CDC|DLQ|ISR|KRaft|Raft|CRDT|OT|RBAC|CSP|JWT|SSE|LoRA|CRL|ASL|AISI|FNR|FPR|ECE|SRM|DRR|QoS|FLUSHALL|ZREMRANGEBYSCORE)\b/g;
+
     for (const day of allDays) {
       const probes = buildStaffProbes(day.design);
       expect(probes).toHaveLength(2);
@@ -131,34 +134,73 @@ describe('designStudio engine', () => {
         const strongOpts = probe.options.filter((o) => o.isStrong);
         expect(strongOpts).toHaveLength(1);
 
+        const probeProse = [
+          probe.title,
+          probe.scenario,
+          probe.prompt,
+          probe.staffPrinciple,
+          ...probe.options.flatMap((o) => [o.label, o.explanation]),
+        ].join(' ');
+        expect(
+          probeProse.match(forbiddenVendorOrJargon) ?? [],
+          `Day ${day.day} probe still contains vendor/jargon`,
+        ).toEqual([]);
+
         for (const opt of probe.options) {
           expect(opt.label.trim().endsWith('…'), `Day ${day.day} truncated: ${opt.label}`).toBe(false);
           expect(opt.label.trim().endsWith('...'), `Day ${day.day} ellipsis: ${opt.label}`).toBe(false);
           expect(opt.label.length).toBeGreaterThanOrEqual(45);
         }
       }
+
+      // Check design curriculum human-facing prose (excluding IDs & Python code) has 0 forbidden products/jargon
+      const designProse = [
+        day.design.title,
+        day.design.prompt,
+        ...day.design.contextNotes,
+        ...day.design.perfectAnswer.step1ScopeAndMath,
+        day.design.perfectAnswer.step2HighLevelSummary,
+        ...day.design.perfectAnswer.step3DeepDiveTradeoffs,
+        ...day.design.perfectAnswer.step4WrapUpMindMap,
+        ...day.design.perfectAnswer.architecture.nodes.flatMap((n) => [n.label, n.sub ?? '']),
+        ...day.design.perfectAnswer.architecture.edges.map((e) => e.label ?? ''),
+        ...day.design.similarDrills.flatMap((dr) => [
+          dr.title,
+          dr.twist,
+          dr.prompt,
+          dr.interviewerPrompt,
+          ...dr.rubricChecks,
+          dr.perfectAnswer.summary,
+          ...dr.perfectAnswer.qpsMath,
+          ...dr.perfectAnswer.keyTradeoffs,
+        ]),
+      ].join(' ');
+      expect(
+        designProse.match(forbiddenVendorOrJargon) ?? [],
+        `Day ${day.day} design prose still contains vendor/jargon`,
+      ).toEqual([]);
     }
 
-    // Issue #13 specific regressions: Days 2, 10, 15, 25
+    // Issue #13 specific regressions in plain English: Days 2, 10, 15, 25
     const day2Probes = buildStaffProbes(allDays[1].design);
-    expect(day2Probes[0].prompt).toMatch(/100KB|metadata/i);
+    expect(day2Probes[0].prompt).toMatch(/tiny test files|catalog database/i);
     expect(day2Probes[0].prompt).not.toMatch(/500GB/i);
-    expect(day2Probes[0].options.find((o) => o.isStrong)!.label).toMatch(/packfile/i);
-    expect(day2Probes[1].options.find((o) => o.isStrong)!.label).toMatch(/KMS/i);
+    expect(day2Probes[0].options.find((o) => o.isStrong)!.label).toMatch(/64 MB archive packs/i);
+    expect(day2Probes[1].options.find((o) => o.isStrong)!.label).toMatch(/encryption keys/i);
 
     const day10Probes = buildStaffProbes(allDays[9].design);
-    expect(day10Probes[0].prompt).toMatch(/100k|prefill|TPOT/i);
-    expect(day10Probes[0].options.find((o) => o.isStrong)!.label).toMatch(/Disaggregate|Prefill/i);
+    expect(day10Probes[0].prompt).toMatch(/100,000-word|streaming/i);
+    expect(day10Probes[0].options.find((o) => o.isStrong)!.label).toMatch(/Separate prompt-reading GPUs/i);
 
     const day15Probes = buildStaffProbes(allDays[14].design);
     expect(day15Probes[0].prompt).toMatch(/rubric/i);
-    expect(day15Probes[1].prompt).toMatch(/blind/i);
+    expect(day15Probes[1].prompt).toMatch(/side-by-side/i);
     for (const opt of day15Probes[1].options) {
       expect(opt.label).not.toMatch(/SQL database|IAM credentials/i);
     }
 
     const day25Probes = buildStaffProbes(allDays[24].design);
-    expect(day25Probes[0].prompt).toMatch(/GPU cost|score every generated token/i);
+    expect(day25Probes[0].prompt).toMatch(/low cost|generated word/i);
     expect(day25Probes[0].prompt).not.toMatch(/API key or SSN/i);
   });
 
@@ -172,22 +214,22 @@ describe('designStudio engine', () => {
       day1Design.perfectAnswer.architecture.nodes.length,
     );
 
-    // Day 1 Step 3 (Storage & State) adds Decision Cache and MUST explain caching, not chunking
-    expect(day1Steps[2].addedTierLabel).toBe('Storage & State');
-    expect(day1Steps[2].whyThisLayer).toContain('Decision Cache');
+    // Day 1 Step 3 (Memory & Storage) adds Shared Decision Cache and MUST explain caching, not overlapping windows
+    expect(day1Steps[2].addedTierLabel).toBe('Memory & Storage');
+    expect(day1Steps[2].whyThisLayer).toContain('Shared Decision Cache');
     expect(day1Steps[2].whyThisLayer).toMatch(/cache/i);
-    expect(day1Steps[2].whyThisLayer).not.toMatch(/overlapping chunking/i);
+    expect(day1Steps[2].whyThisLayer).not.toMatch(/overlapping/i);
 
-    // Day 1 Step 4 (Async & Streaming) adds Audit & Shadow Bus and MUST NOT explain Decision Cache poisoning
-    expect(day1Steps[3].addedTierLabel).toBe('Async & Streaming');
-    expect(day1Steps[3].whyThisLayer).toContain('Audit & Shadow Bus');
+    // Day 1 Step 4 (Background Pipelines) adds Background Audit Queue and MUST NOT explain cache poisoning
+    expect(day1Steps[3].addedTierLabel).toBe('Background Pipelines');
+    expect(day1Steps[3].whyThisLayer).toContain('Background Audit Queue');
     expect(day1Steps[3].whyThisLayer).not.toMatch(/cache poisoning/i);
 
     // Issue #13 Day 15 Step 1 (Authoring Workbench UI) must NOT bleed Rollout Cache narration
     const day15Steps = buildProgressiveReferenceSteps(allDays[14].design);
-    expect(day15Steps[0].addedTierLabel).toBe('Edge & Ingress');
+    expect(day15Steps[0].addedTierLabel).toBe('Front Door & Limits');
     expect(day15Steps[0].whyThisLayer).toContain('Authoring Workbench UI');
-    expect(day15Steps[0].whyThisLayer).not.toMatch(/rollout caching/i);
+    expect(day15Steps[0].whyThisLayer).not.toMatch(/rollout caching|saved answer cache/i);
 
     // Every step across all 30 days must explicitly name every added node in that layer
     for (const day of allDays) {

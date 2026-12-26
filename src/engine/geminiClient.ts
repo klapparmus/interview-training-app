@@ -252,8 +252,9 @@ export function buildCopyableDesignCritiquePrompt(
     .join('\n');
 
   return [
-    'You are an Anthropic Staff+ Safeguards Evals System Design interviewer grading my mock design interview using Alex Xu Vol. 2 (4-step framework: Scope & Math, High-Level & Python APIs, Deep Dive & Constraint Pivots, Wrap-Up).',
-    'Score me honestly against the rubric below, highlight what was strong, point out the top 2–3 Staff+ gaps (failure modes, back-of-the-envelope math, Python data contracts, or safeguards calibration), and give one concrete rewrite for my weakest answer.',
+    'You are a helpful senior system design coach reviewing my mock system design session.',
+    'Explain everything in simple, plain English with zero jargon or vendor product names—focus on what each building block should do and why.',
+    'Score me honestly against the checklist below, highlight what was strong, point out the top 2–3 missing pieces or risks, and give one clear rewrite for my weakest answer.',
     '',
     `## Design Problem: ${problem.title}`,
     problem.prompt.trim(),
@@ -261,10 +262,10 @@ export function buildCopyableDesignCritiquePrompt(
     '## Context & Scale',
     ...problem.contextNotes.map((note) => `- ${note}`),
     '',
-    '## Staff+ Rubric',
+    '## Key Design Checklist',
     rubricLines,
     '',
-    '## Interview Transcript',
+    '## Session Notes',
     formatTranscriptForPrompt(transcript),
   ].join('\n');
 }
@@ -283,11 +284,11 @@ export async function askGeminiDesignTurn(
   const nextStage = problem.stages[clampedIndex + 1];
 
   const systemInstruction = [
-    'You are an Anthropic Staff+ Safeguards & Evals System Design interviewer conducting a realistic 30-minute Alex Xu Vol. 2 4-stage interview.',
-    'Speak like a calm, sharp Staff+ engineer: concise (3–5 sentences max), zero fluff, zero lecturing.',
-    'Acknowledge one specific sound point from the candidate, probe the sharpest missing detail or trade-off, and ask one direct follow-up question.',
+    'You are a calm, practical senior system design interviewer running a 30-minute walkthrough.',
+    'Speak in simple, plain English (3–5 sentences max), zero jargon and zero vendor product names—focus on what each piece should do and why.',
+    'Acknowledge one strong point from the candidate, probe the sharpest missing detail or trade-off, and ask one direct follow-up question.',
     'Never dump the full reference solution during the live interview.',
-    'Whenever the candidate mentions system components, services, queues, caches, or stores, append a fenced ```diagram block with valid JSON {"nodes":[{"id":"short_id","label":"Component","sub":"role","tier":"edge|core|async|store"}],"edges":[{"from":"id1","to":"id2","label":"flow"}]} showing ONLY how the candidate\'s mentioned components connect so far.',
+    'Whenever the candidate mentions system components, services, queues, caches, or stores, append a fenced ```diagram block with valid JSON {"nodes":[{"id":"short_id","label":"Plain Functional Role","sub":"what it does","tier":"edge|core|async|store"}],"edges":[{"from":"id1","to":"id2","label":"flow"}]} showing ONLY how the candidate\'s mentioned components connect so far.',
   ].join(' ');
 
   const expectedList = currentStage.expectedSignals

@@ -52,7 +52,7 @@ export const ProgressiveArchitectureView: React.FC<
             }}
           >
             <Layers size={13} aria-hidden="true" />
-            <span>Step-by-Step Reference Architecture</span>
+            <span>How the System Builds Up — Step by Step</span>
           </span>
           <h2 className="font-display" style={{ fontSize: 18, marginTop: 2 }}>
             {activeStep.title}
@@ -67,7 +67,7 @@ export const ProgressiveArchitectureView: React.FC<
         </span>
       </div>
 
-      {/* Why we added this layer — ByteByteGo / Hello Interview narration */}
+      {/* Plain-English explanation of what this layer does and why it exists */}
       <div
         className="card-subtle"
         style={{
@@ -80,7 +80,7 @@ export const ProgressiveArchitectureView: React.FC<
         }}
       >
         <strong style={{ color: 'var(--accent)' }}>
-          Why add {activeStep.addedTierLabel}:{' '}
+          What {activeStep.addedTierLabel} does &amp; why:{' '}
         </strong>
         <RichInlineText text={activeStep.whyThisLayer} />
       </div>

@@ -122,32 +122,32 @@ export function buildClarifyingQuestions(
 
   return notes.map((note, idx) => {
     const lower = note.toLowerCase();
-    let category = 'Operational Scope';
-    let question = 'What key operational constraint should anchor our design?';
+    let category = 'Key Requirement';
+    let question = 'What main real-world rule or limit should shape our design?';
 
     if (
-      /(qps|rps|requests\/sec|peak|traffic|throughput|events\/sec|billion|million|users|daily|volume|scale)/.test(
+      /(qps|rps|requests\/sec|peak|traffic|throughput|events\/sec|billion|million|users|daily|volume|scale|per second)/.test(
         lower,
       ) &&
-      !usedCategories.has('Scale & Load')
+      !usedCategories.has('Traffic & Size')
     ) {
-      category = 'Scale & Load';
-      question = 'What peak traffic, QPS, and data volume must we size for?';
+      category = 'Traffic & Size';
+      question = 'How busy does this get at peak, and how much data do we need to handle?';
     } else if (
-      /(latency|p99|p95|ms|sla|budget|real-time|seconds|fresh)/.test(lower) &&
-      !usedCategories.has('Latency & SLA')
+      /(latency|p99|p95|ms|sla|budget|real-time|seconds|fresh|fast|speed|slowest)/.test(lower) &&
+      !usedCategories.has('Speed & Freshness')
     ) {
-      category = 'Latency & SLA';
-      question = 'What latency budget (p99) and freshness SLA are required?';
+      category = 'Speed & Freshness';
+      question = 'How fast must a response come back, even for the slowest 1% of requests?';
     } else if (
-      /(fail|policy|safety|audit|privacy|pii|consistency|durab|region|tenant|abuse|security|compliance|eval)/.test(
+      /(fail|policy|safety|audit|privacy|personal|consistency|durab|region|tenant|abuse|security|compliance|eval|block|allow)/.test(
         lower,
       ) &&
-      !usedCategories.has('Safety & Failure Policy')
+      !usedCategories.has('Safety & Failure Rules')
     ) {
-      category = 'Safety & Failure Policy';
+      category = 'Safety & Failure Rules';
       question =
-        'What failure policy (fail-closed vs. fail-open), safety, or audit guarantees apply?';
+        'If a safety check breaks or runs slow, should we block or allow—and what must we log?';
     }
 
     usedCategories.add(category);
@@ -162,7 +162,7 @@ export function buildClarifyingQuestions(
 
 /**
  * Step 1 Check: Grades the candidate's concise scope & back-of-the-envelope summary
- * against Stage 1 expected signals and surfaces the exact reference math.
+ * against Stage 1 expected signals and surfaces the reference numbers in plain English.
  */
 export function evaluateScopeDraft(
   problem: SystemDesignProblem,
@@ -188,11 +188,11 @@ export function evaluateScopeDraft(
     missingProbes.length === 0 ||
     (hitConcepts.length >= 1 && askedCount >= 2 && hasNumbers);
 
-  let headline = 'Good framing — tighten these Staff+ scope details';
+  let headline = 'Good start — sharpen these key numbers and rules';
   if (solid && missingProbes.length === 0) {
-    headline = 'Strong scope & numbers — ready to build your architecture';
+    headline = 'Clear goals & numbers — ready to sketch your diagram';
   } else if (!scopeDraft.trim()) {
-    headline = 'Compare the reference scope & capacity math below';
+    headline = 'Compare the reference goals and sizing math below';
   }
 
   return {
@@ -207,39 +207,39 @@ export function evaluateScopeDraft(
 const DISTRACTOR_POOL: readonly PaletteComponent[] = [
   {
     id: 'distractor_direct_db',
-    label: 'Direct Client → DB',
-    sub: 'Skip gateway & cache',
+    label: 'Direct App → Database',
+    sub: 'Skip entry guard & cache',
     tier: 'core',
     isReference: false,
     tradeoffWarning:
-      'Exposing storage directly to clients bypasses auth, rate limiting, and safety enforcement — a Staff+ red flag.',
+      'Letting user apps talk straight to storage skips login checks, rate limits, and safety rules—any traffic spike or bad actor can overwhelm or bypass your system.',
   },
   {
     id: 'distractor_sticky_lb',
-    label: 'Sticky Session LB',
-    sub: 'Stateful in-RAM pin',
+    label: 'Server-Pinned Sessions',
+    sub: 'Keeps user state on 1 server',
     tier: 'edge',
     isReference: false,
     tradeoffWarning:
-      'Sticky in-memory sessions cause hot-node imbalance during traffic spikes and lose state on pod restarts; prefer stateless routing + Redis.',
+      'Pinning each user to one server’s local memory overloads busy servers during spikes and wipes progress if that server restarts. Keep app servers stateless and share fast state in a shared memory cache instead.',
   },
   {
     id: 'distractor_cron_poll',
-    label: 'Hourly Cron Poller',
-    sub: 'Batch DB scan',
+    label: 'Hourly Database Scanner',
+    sub: 'Re-scans whole table hourly',
     tier: 'async',
     isReference: false,
     tradeoffWarning:
-      'Polling the primary database on a cron timer adds stale lag and heavy table scans; event streaming (Kafka / queue) scales cleanly.',
+      'Scanning the main database every hour adds up to an hour of delay and slows down live users with heavy reads. A background event queue hands off new work right away without loading the main database.',
   },
   {
     id: 'distractor_single_sql',
-    label: 'Single Unsharded DB',
-    sub: 'All hot & cold writes',
+    label: 'One Shared Database',
+    sub: 'All live + history writes',
     tier: 'store',
     isReference: false,
     tradeoffWarning:
-      'Pushing hot counters, metadata, and high-volume audit logs into one unsharded DB creates a single write bottleneck.',
+      'Pushing fast counters, user records, and massive audit history into a single database creates one big write bottleneck—slow log writes end up slowing down live requests.',
   },
 ];
 
@@ -402,7 +402,7 @@ export function buildStudioWhiteboard(
 
   for (let i = 0; i < edgeNodes.length - 1; i += 1) {
     if (!hasOutgoing(edgeNodes[i].id) || !hasIncoming(edgeNodes[i + 1].id)) {
-      link(edgeNodes[i].id, edgeNodes[i + 1].id, 'HTTPS');
+      link(edgeNodes[i].id, edgeNodes[i + 1].id, 'request');
     }
   }
 
@@ -410,20 +410,20 @@ export function buildStudioWhiteboard(
   if (edgeTail && coreNodes.length > 0) {
     for (const c of coreNodes) {
       if (!hasIncoming(c.id)) {
-        link(edgeTail.id, c.id, 'sync RPC');
+        link(edgeTail.id, c.id, 'direct call');
       }
     }
   } else if (edgeTail && coreNodes.length === 0 && asyncNodes.length > 0) {
-    link(edgeTail.id, asyncNodes[0].id, 'publish');
+    link(edgeTail.id, asyncNodes[0].id, 'queue event');
   } else if (edgeTail && coreNodes.length === 0 && storeNodes.length > 0) {
-    link(edgeTail.id, storeNodes[0].id, 'read / write');
+    link(edgeTail.id, storeNodes[0].id, 'read / save');
   }
 
   const primaryCore = coreNodes[0];
   if (primaryCore) {
     for (const a of asyncNodes) {
       if (!hasIncoming(a.id)) {
-        link(primaryCore.id, a.id, 'async event');
+        link(primaryCore.id, a.id, 'in background');
       }
     }
   }
@@ -431,12 +431,12 @@ export function buildStudioWhiteboard(
   const primaryAsync = asyncNodes[asyncNodes.length - 1];
   for (const s of storeNodes) {
     if (!hasIncoming(s.id)) {
-      if (primaryAsync && /(olap|clickhouse|audit|archive|s3|log|metric)/i.test(`${s.label} ${s.sub ?? ''}`)) {
-        link(primaryAsync.id, s.id, 'persist');
+      if (primaryAsync && /(analytics|audit|archive|file|log|metric|history)/i.test(`${s.label} ${s.sub ?? ''}`)) {
+        link(primaryAsync.id, s.id, 'save');
       } else if (primaryCore) {
-        link(primaryCore.id, s.id, 'read / write');
+        link(primaryCore.id, s.id, 'read / save');
       } else if (primaryAsync) {
-        link(primaryAsync.id, s.id, 'sink');
+        link(primaryAsync.id, s.id, 'save');
       }
     }
   }
@@ -481,16 +481,16 @@ export function critiqueStudioArchitecture(
   }
 
   const tierNames: Record<Tier, string> = {
-    edge: 'Edge & Ingress',
-    core: 'Core Services',
-    async: 'Async & Streaming',
-    store: 'Storage & State',
+    edge: 'Front Door & Limits',
+    core: 'Core Work',
+    async: 'Background Pipelines',
+    store: 'Memory & Storage',
   };
   const tierHints: Record<Tier, string> = {
-    edge: 'Add an Edge & Ingress guard (gateway, rate limiter, or pre-filter) so bad or bursty traffic never hits core compute directly.',
-    core: 'Add the Core Service layer that owns business logic, scoring, or orchestration.',
-    async: 'Add an Async & Streaming pipeline (queue / event bus) so audit logging, fan-out, or slow jobs stay off the hot latency path.',
-    store: 'Add a Storage & State layer (cache, metadata DB, or OLAP store) for durable state and fast lookups.',
+    edge: 'Add a front-door guard (login check, rate limiter, or fast pre-filter) so bad or sudden traffic bursts never hit expensive workers directly.',
+    core: 'Add the core workers that run the main checks, scoring, or routing decisions.',
+    async: 'Add a background queue or pipeline so audit logging and slow follow-up jobs happen off the main path and never slow down users.',
+    store: 'Add fast memory caching or durable storage so repeated lookups stay quick and important history is saved safely.',
   };
 
   const refTiers = new Set(refNodes.map((n) => n.tier));
@@ -517,13 +517,13 @@ export function critiqueStudioArchitecture(
       ? Math.round((matchedNodes.length / refNodes.length) * 100)
       : 0;
 
-  let headline = 'Good start — address these architecture gaps';
+  let headline = 'Good start — tighten these missing pieces';
   if (whiteboard.nodes.length === 0) {
-    headline = 'Tap 3–5 components above to sketch your architecture first';
+    headline = 'Tap 3–5 building blocks above to sketch your diagram first';
   } else if (coveragePct >= 75 && distractorWarnings.length === 0 && missingTierWarnings.length === 0) {
-    headline = `Solid architecture (${matchedNodes.length}/${refNodes.length} key components wired cleanly!)`;
+    headline = `Solid setup (${matchedNodes.length}/${refNodes.length} key pieces connected cleanly!)`;
   } else if (distractorWarnings.length > 0) {
-    headline = `Watch out: ${distractorWarnings.length} choice${distractorWarnings.length > 1 ? 's' : ''} will bottleneck under Staff+ scale`;
+    headline = `Watch out: ${distractorWarnings.length} choice${distractorWarnings.length > 1 ? 's' : ''} will break or slow down under heavy load`;
   }
 
   return {
@@ -707,10 +707,10 @@ export function buildStaffProbes(problem: SystemDesignProblem): StaffProbeItem[]
           {
             id: 'opt-fail-open-all',
             label:
-              'Fail open globally and bypass safety checks or tenant quotas whenever p99 latency exceeds 2x SLA so nominal uptime stays near 100%.',
+              'Turn off safety checks and per-user rate limits everywhere whenever response times run twice as slow as normal so uptime stays near 100%.',
             isStrong: false,
             explanation:
-              'Unacceptable for Anthropic Safeguards: attackers can intentionally induce load spikes to bypass high-severity safety invariants.',
+              'Dangerous for safety systems: attackers can deliberately trigger traffic spikes to bypass high-severity safety rules.',
           },
           {
             id: 'opt-unbounded-retry',
@@ -746,12 +746,12 @@ export function evaluateProbeDefense(
   const defenseHighlights: string[] = [];
   if (uniqueHits.length > 0) {
     defenseHighlights.push(
-      `Your reasoning addressed key Staff+ signals: ${uniqueHits.join(', ')}.`,
+      `Nice — your explanation covered key ideas: ${uniqueHits.join(', ')}.`,
     );
   }
-  if (/trade[- ]?off|downside|cost|mitigat|fallback|budget|alert|slo/i.test(defenseText)) {
+  if (/trade[- ]?off|downside|cost|mitigat|fallback|budget|alert|risk|limit|slow/i.test(defenseText)) {
     defenseHighlights.push(
-      'Nice Staff+ framing — you explicitly called out downsides or operational mitigation.',
+      'Great habit — you named the downside you accept and how to keep it safe.',
     );
   }
 
@@ -760,13 +760,13 @@ export function evaluateProbeDefense(
   return {
     verdict: isStrong ? 'strong' : 'needs_sharpening',
     headline: choseStrong
-      ? 'Right Staff+ call — compare your defense with the trade-off model'
+      ? 'Right call — compare your reasoning with the plain-English takeaway'
       : chosenOption
-        ? 'That choice creates a production trap — here is the Staff+ alternative'
-        : 'Review the Staff+ trade-off below',
+        ? 'That choice creates a real risk — here is why the safer design wins'
+        : 'Review what works best and why below',
     choiceFeedback:
       chosenOption?.explanation ??
-      'Pick one strategy above and state the downside you accept plus how you mitigate it.',
+      'Pick one approach above and explain what downside you accept and how you protect against it.',
     defenseHighlights,
     staffTakeaway: probe.staffPrinciple,
     tradeoffBullets: probe.tradeoffBullets,
@@ -775,24 +775,23 @@ export function evaluateProbeDefense(
 
 const PROGRESSIVE_TIER_HINTS: Record<Tier, readonly string[]> = {
   edge: [
-    'edge', 'gateway', 'ingress', 'auth', 'rate', 'quota', 'limit', 'bucket',
-    'cdn', 'client', 'proxy', 'tls', 'rps', 'qps', 'holdback', 'sse', 'workbench',
-    'blind', 'ui', 'diff', 'kill-switch',
+    'edge', 'front', 'door', 'gateway', 'entry', 'login', 'auth', 'rate', 'quota',
+    'limit', 'client', 'proxy', 'holdback', 'buffer', 'workbench', 'blind', 'ui',
+    'diff', 'kill-switch', 'guard', 'regional', 'shield',
   ],
   core: [
-    'orchestrat', 'router', 'engine', 'classifier', 'scorer', 'filter',
-    'planner', 'coordinator', 'compute', 'inference',
+    'coordinator', 'orchestrat', 'router', 'engine', 'classifier', 'scorer',
+    'filter', 'planner', 'compute', 'inference', 'worker', 'decision', 'model',
   ],
   store: [
-    'cache', 'redis', 'store', 'storage', 'db', 'database', 'postgres',
-    'clickhouse', 'olap', 's3', 'tsdb', 'index', 'vault', 'packfile',
-    'erasure', 'replica', 'ledger', 'state', 'hnsw', 'zset', 'metadata',
-    'snapshot', 'archive', 'rollout cache',
+    'cache', 'memory', 'store', 'storage', 'database', 'db', 'index', 'vault',
+    'packfile', 'bundle', 'replica', 'ledger', 'state', 'metadata', 'snapshot',
+    'archive', 'history', 'scoreboard', 'log', 'registry', 'file',
   ],
   async: [
-    'async', 'kafka', 'queue', 'bus', 'stream', 'audit', 'shadow', 'dlq',
-    'dead', 'backpressure', 'pubsub', 'batch', 'downsampl', 'replay',
-    'webhook', 'pipeline', 'crawl', 'ingest', 'scrubber', 'grader',
+    'background', 'async', 'queue', 'stream', 'audit', 'shadow', 'failed',
+    'retry', 'batch', 'replay', 'pipeline', 'crawl', 'scrubber', 'grader',
+    'probe', 'counter', 'monitor', 'downsample',
   ],
 };
 
@@ -891,10 +890,10 @@ function buildNodeGroundedLayerWhy(
   }
 
   const tierFallbacks: Record<Tier, string> = {
-    edge: `Adds ${nodeList} at the ingress boundary to authenticate traffic, absorb bursts, and enforce per-tenant limits before hitting core compute.`,
-    core: `Adds ${nodeList} to execute the synchronous request path and typed Python contracts cleanly.`,
-    store: `Adds ${nodeList} to serve hot state lookups and durable storage without turning stateless workers into stateful bottlenecks.`,
-    async: `Adds ${nodeList} to decouple slow, bursty, or audit-heavy work off the synchronous hot path for low tail latency and resilience.`,
+    edge: `Adds ${nodeList} at the front door to check who is calling, cap sudden traffic bursts, and stop obvious misuse before it reaches expensive workers.`,
+    core: `Adds ${nodeList} to handle the main decision work and pass clean, structured Python records between steps.`,
+    store: `Adds ${nodeList} to keep frequent lookups fast in memory and save important history safely without bogging down live workers.`,
+    async: `Adds ${nodeList} to move slow logging, retries, and heavy checks into the background so users never wait on them.`,
   };
 
   return tierFallbacks[tier];
@@ -902,8 +901,8 @@ function buildNodeGroundedLayerWhy(
 
 /**
  * Phase 3 Progressive Reference Walkthrough: Builds the Reference Architecture
- * layer-by-layer (Edge -> +Core -> +Store -> +Async) with narration grounded in
- * the exact components added at each step.
+ * layer-by-layer (Front Door -> +Core -> +Storage -> +Background) with plain-English
+ * explanations grounded in the exact components added at each step.
  */
 export function buildProgressiveReferenceSteps(
   problem: SystemDesignProblem,
@@ -916,23 +915,23 @@ export function buildProgressiveReferenceSteps(
   }> = [
     {
       tier: 'edge',
-      title: 'Step 1: Edge & Ingress Guardrails',
-      tierLabel: 'Edge & Ingress',
+      title: 'Step 1: Front Door & Traffic Guards',
+      tierLabel: 'Front Door & Limits',
     },
     {
       tier: 'core',
-      title: 'Step 2: Core Processing & Decision Path',
-      tierLabel: 'Core Services',
+      title: 'Step 2: Core Decision Work',
+      tierLabel: 'Core Work',
     },
     {
       tier: 'store',
-      title: 'Step 3: Low-Latency State & Durable Storage',
-      tierLabel: 'Storage & State',
+      title: 'Step 3: Fast Memory & Durable Storage',
+      tierLabel: 'Memory & Storage',
     },
     {
       tier: 'async',
-      title: 'Step 4: Async Decoupling & Production Hardening',
-      tierLabel: 'Async & Streaming',
+      title: 'Step 4: Background Pipelines & Safety Nets',
+      tierLabel: 'Background Pipelines',
     },
   ];
 

@@ -115,10 +115,10 @@ async function copyText(text: string): Promise<boolean> {
 }
 
 const TIER_GROUP_LABELS: Record<PaletteComponent['tier'], string> = {
-  edge: 'Edge & Ingress',
-  core: 'Core Services',
-  async: 'Async & Streaming',
-  store: 'Storage & State',
+  edge: 'Front Door & Limits',
+  core: 'Core Work',
+  async: 'Background Pipelines',
+  store: 'Memory & Storage',
 };
 
 const TIER_ORDER: readonly PaletteComponent['tier'][] = [
@@ -417,7 +417,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
         .map((e) => `${e.from} -> ${e.to}${e.label ? ` (${e.label})` : ''}`)
         .join('; ');
       const systemInstruction =
-        'You are a pragmatic Anthropic Staff+ Safeguards & Evals interviewer critiquing a candidate\'s live architecture whiteboard. Keep it under 160 words with 3 crisp bullets: what is solid, the sharpest missing piece or bottleneck, and one direct follow-up question.';
+        'You are a helpful senior system design coach critiquing a candidate\'s live diagram. Write in simple, plain English with zero jargon or vendor product names—explain what each part should do and why. Keep it under 150 words with 3 short bullets: what works well, the main missing piece or bottleneck, and one simple follow-up question.';
       const userPrompt = [
         `Problem: ${problem.title}`,
         `Prompt: ${problem.prompt}`,
@@ -447,7 +447,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
     try {
       const fullTranscript = buildStudioTranscript(problem, progress);
       const systemInstruction =
-        'You are a pragmatic Anthropic Staff+ Safeguards & Evals System Design interviewer grading a mock design session. Be crisp, direct, and actionable (under 220 words). Use clear bullets covering strengths, top Staff+ gaps, and one concrete upgrade.';
+        'You are a helpful senior system design coach grading a mock session. Use simple, plain English—focus on what each part should do and why, avoiding vendor product names and dense acronyms. Keep it under 200 words with clear bullets: strengths, top gaps, and one concrete improvement.';
       const userPrompt = buildCopyableDesignCritiquePrompt(
         problem,
         fullTranscript,
@@ -577,20 +577,20 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                 }}
               >
                 <li>
-                  <strong>Clarify &amp; Scope (~4m):</strong> Tap clarifying questions to uncover
-                  scale, p99 latency, and failure policies, then sanity-check your math.
+                  <strong>Clarify Goals (~4m):</strong> Tap questions to uncover traffic size,
+                  speed targets, and failure rules before drawing anything.
                 </li>
                 <li>
-                  <strong>Build Your Whiteboard (~10m):</strong> Tap building blocks to draw your
-                  layered architecture live, wire flows, and get instant diagram critique.
+                  <strong>Build Your Diagram (~10m):</strong> Tap functional building blocks (what
+                  each piece does, not brand names) to draw your system live and check for gaps.
                 </li>
                 <li>
-                  <strong>Stress-Test &amp; Trade-Offs (~10m):</strong> Defend your design against
-                  Anthropic constraint pivots &amp; failure modes.
+                  <strong>Test Tough Trade-Offs (~10m):</strong> Practice defending real failure
+                  scenarios and explaining what trade-off you accept and why.
                 </li>
                 <li>
-                  <strong>Step-by-Step Solution (~6m):</strong> Watch the Reference Architecture
-                  assemble layer-by-layer, diff your whiteboard, and review Python 3 APIs.
+                  <strong>Step-by-Step Guide (~6m):</strong> Watch the reference system build up
+                  one layer at a time, compare your diagram, and review the Python data shapes.
                 </li>
               </ol>
             </div>
@@ -851,9 +851,8 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                 </div>
 
                 <p style={{ margin: 0, fontSize: 14, color: 'var(--ink-secondary)' }}>
-                  Strong Staff+ candidates uncover real scale, latency, and safety
-                  constraints before touching the whiteboard. Tap each question to ask
-                  the interviewer:
+                  Good engineers ask about traffic, speed targets, and safety rules before
+                  drawing a single box. Tap each question to ask the interviewer:
                 </p>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -997,7 +996,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                       scopeDraft: e.target.value,
                     }))
                   }
-                  placeholder="Summarize your peak QPS, latency budget split, and fail-closed vs. fail-open policy in 2–4 lines…"
+                  placeholder="Summarize the peak traffic, speed target, and what happens if a check fails (block vs. allow) in 2–4 plain lines…"
                   aria-label="Your scope and capacity summary"
                   style={{ width: '100%', minHeight: 120, lineHeight: 1.55 }}
                 />
@@ -1276,10 +1275,10 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
               >
                 <div>
                   <h2 className="font-display" style={{ fontSize: 17 }}>
-                    Explain Your Request Flow &amp; Python APIs
+                    Explain How a Request Flows &amp; Why
                   </h2>
                   <p style={{ margin: '4px 0 0', fontSize: 13.5, color: 'var(--ink-secondary)' }}>
-                    Walk through how a request travels through your boxes (tip: typing{' '}
+                    Walk through what each box does in plain English (tip: typing{' '}
                     <code className="font-mono">A -&gt; B -&gt; C</code> also draws custom
                     boxes &amp; arrows on your whiteboard).
                   </p>
@@ -1296,7 +1295,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                       customFlowNotes: e.target.value,
                     }))
                   }
-                  placeholder="Describe your request path, Python @dataclass contracts, and why each component is there…"
+                  placeholder="Describe step-by-step what each component does, why it is there, and the key Python data fields passed along…"
                   aria-label="Explain your architecture request flow"
                   style={{
                     width: '100%',
@@ -1568,12 +1567,12 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                     marginBottom: 4,
                   }}
                 >
-                  Step 3 • Anthropic Staff+ Deep Dives (~10 min)
+                  Step 3 • Real-World Trade-Offs (~10 min)
                 </div>
                 <p style={{ margin: 0, fontSize: 14, color: 'var(--ink-secondary)' }}>
-                  Staff+ interviews are won on trade-off reasoning under pressure. For
-                  each probe, pick your strategy and defend the downside using:{' '}
-                  <strong>Choice → Why → Downside → Mitigation</strong>.
+                  Every design has a catch. For each scenario, pick the approach that solves
+                  the core problem and explain in plain English:{' '}
+                  <strong>What you choose → Why it works → What downside you accept → How you limit the risk</strong>.
                 </p>
               </section>
 
@@ -1806,7 +1805,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                             lineHeight: 1.55,
                           }}
                         >
-                          <strong style={{ color: 'var(--accent)' }}>Staff+ Benchmark: </strong>
+                          <strong style={{ color: 'var(--accent)' }}>Why This Works Best: </strong>
                           <RichInlineText text={feedback.staffTakeaway} />
                         </div>
                       </div>
@@ -2063,15 +2062,15 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
             </div>
           </section>
 
-          {/* 4. Alex Xu Vol. 2 4-Step Perfect Answer & Python 3 Contracts */}
+          {/* 4. Plain-English 4-Step Guide & Python Data Shapes */}
           <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
             <h2 className="font-display" style={{ fontSize: 19 }}>
-              Alex Xu Vol. 2 — 4-Step Reference Notes &amp; Python APIs
+              Plain-English 4-Step Guide &amp; Python Data Shapes
             </h2>
 
             <div>
               <h3 style={{ fontSize: 13, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--accent)', marginBottom: 8 }}>
-                Step 1 • Scope &amp; Back-of-the-Envelope Math
+                Step 1 • Goals, Scale &amp; Safety Rules
               </h3>
               <ul style={{ margin: 0, paddingLeft: 20, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 14.5 }}>
                 {problem.perfectAnswer.step1ScopeAndMath.map((line, i) => (
@@ -2084,7 +2083,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
 
             <div>
               <h3 style={{ fontSize: 13, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--accent)', marginBottom: 8 }}>
-                Step 2 • High-Level Summary &amp; Python 3 APIs / Schema
+                Step 2 • How the System Works End-to-End &amp; Python Shapes
               </h3>
               <p style={{ margin: '0 0 12px', fontSize: 14.5, lineHeight: 1.65 }}>
                 <RichInlineText text={problem.perfectAnswer.step2HighLevelSummary} />
@@ -2123,7 +2122,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
 
             <div>
               <h3 style={{ fontSize: 13, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--accent)', marginBottom: 8 }}>
-                Step 3 • Deep-Dive Trade-Offs
+                Step 3 • Key Design Choices &amp; Why They Matter
               </h3>
               <ul style={{ margin: 0, paddingLeft: 20, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 14.5 }}>
                 {problem.perfectAnswer.step3DeepDiveTradeoffs.map((line, i) => (
@@ -2136,7 +2135,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
 
             <div>
               <h3 style={{ fontSize: 13, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--accent)', marginBottom: 8 }}>
-                Step 4 • Wrap-Up Mind-Map
+                Step 4 • Rollout, Monitoring &amp; Safety Nets
               </h3>
               <ul style={{ margin: 0, paddingLeft: 20, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 14.5 }}>
                 {problem.perfectAnswer.step4WrapUpMindMap.map((line, i) => (
@@ -2295,7 +2294,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                       htmlFor={`drill-notes-${drill.id}`}
                       style={{ display: 'block', fontSize: 12.5, fontWeight: 700, color: 'var(--ink-secondary)', marginBottom: 6 }}
                     >
-                      Your Scratchpad Notes (QPS Math, APIs, Trade-offs)
+                      Your Scratchpad Notes (Scale, Key Parts, Trade-Offs)
                     </label>
                     <textarea
                       id={`drill-notes-${drill.id}`}
@@ -2308,7 +2307,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                           notes: e.target.value,
                         }))
                       }
-                      placeholder="Jot down your back-of-the-envelope numbers, schema, and failure modes…"
+                      placeholder="Jot down what each part should do, key sizing numbers, and what happens if something breaks…"
                       style={{ minHeight: 132, lineHeight: 1.55 }}
                     />
                   </div>
@@ -2378,7 +2377,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                         <RichInlineText text={drill.perfectAnswer.summary} />
                       </p>
                       <div>
-                        <strong style={{ fontSize: 13 }}>QPS &amp; Capacity Math:</strong>
+                        <strong style={{ fontSize: 13 }}>Scale &amp; Sizing Numbers:</strong>
                         <ul style={{ margin: '4px 0 0', paddingLeft: 18, fontSize: 13.5 }}>
                           {drill.perfectAnswer.qpsMath.map((m, mIdx) => (
                             <li key={mIdx}>
