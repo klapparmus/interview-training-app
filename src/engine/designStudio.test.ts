@@ -3,6 +3,7 @@ import week1Data from '../data/week1.json';
 import week2Data from '../data/week2.json';
 import week3Data from '../data/week3.json';
 import week4Data from '../data/week4.json';
+import { DAY_SUMMARIES } from '../data/summaries';
 import type { DayModule } from '../types/curriculum';
 import {
   buildClarifyingQuestions,
@@ -178,6 +179,19 @@ describe('designStudio engine', () => {
       expect(
         designProse.match(forbiddenVendorOrJargon) ?? [],
         `Day ${day.day} design prose still contains vendor/jargon`,
+      ).toEqual([]);
+
+      // Dashboard/Roadmap summary index must stay 100% synced with plain-English design titles & bookAnchors
+      const summary = DAY_SUMMARIES[day.day - 1];
+      expect(summary.designTitle, `Day ${day.day} summaries.ts designTitle out of sync`).toBe(
+        day.design.title,
+      );
+      expect(summary.bookAnchor, `Day ${day.day} summaries.ts bookAnchor out of sync`).toBe(
+        day.design.bookAnchor,
+      );
+      expect(
+        `${summary.designTitle} ${summary.bookAnchor}`.match(forbiddenVendorOrJargon) ?? [],
+        `Day ${day.day} summaries.ts still contains vendor/jargon`,
       ).toEqual([]);
     }
 

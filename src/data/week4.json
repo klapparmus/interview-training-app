@@ -19,7 +19,7 @@
         "Transitive chains (`A~B` and `B~C`) belong to one cluster.",
         "Isolated accounts or tiny components below `min_cluster_size` are omitted."
       ],
-      "examples": "sigs = {'b1': {'card1','dev1','nat'}, 'b2': {'card1','dev1','nat'}, 'good': {'nat','dev9'}}\ndetect_coordinated_clusters(sigs, min_shared_signals=2, max_accounts_per_signal=2)\n# [['b1', 'b2']] \u2014 'nat' filtered out as supernode!",
+      "examples": "sigs = {'b1': {'card1','dev1','nat'}, 'b2': {'card1','dev1','nat'}, 'good': {'nat','dev9'}}\ndetect_coordinated_clusters(sigs, min_shared_signals=2, max_accounts_per_signal=2)\n# [['b1', 'b2']] — 'nat' filtered out as supernode!",
       "hints": [
         "Invert `account_signals` into `sig_to_accounts[sig]` first so checking `len(accts) > max_accounts_per_signal` is O(1) per signal!",
         "Accumulate `pair_shared[(u, v)] += 1` only for canonical ordered pairs `u < v` inside non-supernode signals.",
@@ -808,7 +808,7 @@
       "dsLabel": "K-Way Min-Heap Merge Buffer",
       "prompt": "You need to sort and join two 20 GB eval log files (`model_rollouts` and `grader_verdicts`) on a 2 GB RAM worker without loading either stream into memory.\n\nImplement two streaming generators:\n1. `kway_merge_sorted_streams(streams, key_index=0) -> Iterator[Tuple]`: lazily merge `K` pre-sorted iterables using a size-`K` min-heap (`O(K)` memory!), breaking equal keys deterministically by stream index `s_idx`.\n2. `sort_merge_join(left_sorted, right_sorted) -> Iterator[Tuple[key, left_val, right_val]]`: streaming equi-join over two sorted `(key, payload)` iterables that correctly handles **many-to-many duplicate keys** by buffering only the single matching key group at a time!",
       "constraints": [
-        "Both functions MUST be lazy generators (`yield`) \u2014 never call `list(left_sorted)` on the entire input!",
+        "Both functions MUST be lazy generators (`yield`) — never call `list(left_sorted)` on the entire input!",
         "Min-heap tuple `(rec[key_index], s_idx, rec)` prevents TypeError if payloads are uncomparable dicts/objects when keys tie!",
         "`sort_merge_join` must emit the full Cartesian product for duplicate matching keys (`l_group x r_group`) in order.",
         "Handle empty streams and completely disjoint keys gracefully."
@@ -1128,7 +1128,7 @@
               "probeIfMissed": "How do you answer 200,000 live lookups per second in under 5 ms AND replay 30 days of past traffic (100 billion requests) without going broke?"
             }
           ],
-          "constraintTwist": "A researcher defines a signal in Python for offline training, and another engineer rewrites it slightly differently in a faster serving language \u2014 silently shifting live classifier scores by 8%.",
+          "constraintTwist": "A researcher defines a signal in Python for offline training, and another engineer rewrites it slightly differently in a faster serving language — silently shifting live classifier scores by 8%.",
           "quickChips": [
             {
               "label": "One Shared Formula",
@@ -1380,7 +1380,7 @@
         "step1ScopeAndMath": [
           "Live serving: 200,000 lookups/sec * 500 signals (~2 KB compact binary) = 400 MB/s served from a sharded in-memory lookup store (~500 GB hot memory) in under 5 ms for 99% of requests.",
           "Historical archive: 180 days of compressed column files grouped by `(day, account_bucket)` = ~150 TB, making sorted point-in-time historical lookups fast without giant network shuffles.",
-          "Affordable replay: instead of brute-forcing 100 billion past requests, run weighted importance sampling (100% of confirmed harms, appeals, and borderline prompts plus 0.5% of random normal traffic) on cheap interruptible GPUs \u2014 cutting replay cost ~100x while preserving unbiased metrics."
+          "Affordable replay: instead of brute-forcing 100 billion past requests, run weighted importance sampling (100% of confirmed harms, appeals, and borderline prompts plus 0.5% of random normal traffic) on cheap interruptible GPUs — cutting replay cost ~100x while preserving unbiased metrics."
         ],
         "step2HighLevelSummary": "A version-controlled Shared Signal Catalog compiles ONE declarative formula into both the live streaming updater (writing the fast live memory store and archive) and the batch backfill builder (building history for brand-new signals). Live classifiers read signals alongside explicit staleness flags and log every served vector to the archive. The Sampled Replay Runner performs point-in-time historical lookups across 30-day weighted slices on cheap GPUs and routes old-vs-new disagreements to human-calibrated review, while a daily Watchdog catches formula drift or broken upstream fields.",
         "architecture": {
@@ -1476,12 +1476,12 @@
           "interviewerPrompt": "How does your batch engine attach the right historical signal value to 10 billion past prompts across 100 billion updates without moving 150 TB across the network?",
           "rubricChecks": [
             "Group BOTH label rows and signal history by `(day_bucket, hash(entity_id))` and sort locally by `(entity_id, timestamp)`",
-            "Cap lookback strictly (`event_ts - max_lookback <= signal_ts <= event_ts`) so each job reads only 1\u20132 neighboring days",
+            "Cap lookback strictly (`event_ts - max_lookback <= signal_ts <= event_ts`) so each job reads only 1–2 neighboring days",
             "Walk both sorted streams with a linear two-pointer merge per partition (just like Day 23 coding)",
             "Include an automated test proving that shuffling future rows changes zero historical signal outputs"
           ],
           "perfectAnswer": {
-            "summary": "Co-group label rows and signal history by `(day_bucket, entity_bucket)`, bound lookback strictly to the signal's max freshness window, and run a linear two-pointer scan per bucket \u2014 verified by an automated test proving future edits never change past rows.",
+            "summary": "Co-group label rows and signal history by `(day_bucket, entity_bucket)`, bound lookback strictly to the signal's max freshness window, and run a linear two-pointer scan per bucket — verified by an automated test proving future edits never change past rows.",
             "qpsMath": [
               "Limiting lookback to 24 hours reads only adjacent day files (under 2% of the 180-day archive)."
             ],
@@ -1520,7 +1520,7 @@
   {
     "day": 24,
     "week": 4,
-    "theme": "Backpressure Schedulers & Preemptible Compute",
+    "theme": "Backpressure Schedulers & Interruptible GPUs",
     "coding": {
       "id": "coding-d24",
       "day": 24,
@@ -1535,7 +1535,7 @@
         "Never accept a late `ack` for an already-expired/reaped lease (prevents zombie workers from double-committing!).",
         "Backpressure applies strictly to `len(ready_heap) >= max_queue_depth` (dispatched in-flight jobs free ready queue space).",
         "Re-queued preempted jobs retain their original `(priority, seq)` so they jump straight back ahead of newer equal-priority work!",
-        "Zero `time.sleep` or OS threads \u2014 pure deterministic timestamped state machine."
+        "Zero `time.sleep` or OS threads — pure deterministic timestamped state machine."
       ],
       "examples": "s = BatchEvalScheduler(max_in_flight=2, max_queue_depth=3, lease_ttl=10)\ns.submit('low', priority=5); s.submit('gate', priority=0)\ns.dispatch(now=0)  # ['gate', 'low']",
       "hints": [
@@ -1844,7 +1844,7 @@
                 "reserved",
                 "on-demand"
               ],
-              "concept": "small restartable chunks (~3\u20135 min) + hybrid interruptible/reserved GPU fallback",
+              "concept": "small restartable chunks (~3–5 min) + hybrid interruptible/reserved GPU fallback",
               "probeIfMissed": "If a single evaluation job takes 2 hours without saving progress and cheap GPUs get reclaimed every 90 minutes on average, how much useful work actually finishes?"
             },
             {
@@ -1864,7 +1864,7 @@
           "quickChips": [
             {
               "label": "Small Restartable Chunks",
-              "template": "Break suites into ~3\u20135 minute chunks (~250 prompts) and save progress every 50 prompts so even a sudden power cut loses at most ~1 minute of work."
+              "template": "Break suites into ~3–5 minute chunks (~250 prompts) and save progress every 50 prompts so even a sudden power cut loses at most ~1 minute of work."
             },
             {
               "label": "Hybrid GPU Pool",
@@ -2021,7 +2021,7 @@
       "rubric": [
         {
           "id": "d24-r1",
-          "label": "Small restartable chunks (~3\u20135 min) + progress saves every 50 prompts",
+          "label": "Small restartable chunks (~3–5 min) + progress saves every 50 prompts",
           "keywords": [
             "shard",
             "chunk",
@@ -2108,7 +2108,7 @@
       ],
       "perfectAnswer": {
         "step1ScopeAndMath": [
-          "100,000 chunks/day sized at ~3\u20135 minutes (~250 prompts) each with saves every 50 prompts mean even a sudden power cut loses at most ~1 minute of compute.",
+          "100,000 chunks/day sized at ~3–5 minutes (~250 prompts) each with saves every 50 prompts mean even a sudden power cut loses at most ~1 minute of compute.",
           "Hybrid fleet: 80% cheap interruptible GPUs spread across 4+ data center zones (~65% cost savings) + 20% reserved always-on GPUs dedicated to urgent launch-deadline spillover and slow-tail backups.",
           "Model-load amortization: grouping equal-priority chunks by exact model file hash keeps 90-second weight-loading overhead below 3% of GPU runtime."
         ],
@@ -2230,7 +2230,7 @@
           "rubricChecks": [
             "Separate guaranteed base quota from elastic borrowed capacity so idle GPUs never sit empty",
             "Tag burst chunks as `BORROWED_PREEMPTIBLE` so Team A reclaims its 20% cleanly within one chunk boundary (~3 min)",
-            "Never kill chunks that are >80% done \u2014 reclaim the newest borrowed chunks first to minimize wasted work",
+            "Never kill chunks that are >80% done — reclaim the newest borrowed chunks first to minimize wasted work",
             "Show each team's guaranteed vs borrowed GPUs clearly on a live dashboard"
           ],
           "perfectAnswer": {
@@ -2313,7 +2313,7 @@
       ],
       "perfectSolution": {
         "insight": "Because `fpr(t)` and `recall(t)` are both monotonically non-increasing in `t`, every operating-point constraint maps cleanly to one of the two canonical binary-search templates: **leftmost true** (`max_fpr`) or **rightmost true** (`target_recall`)!",
-        "bruteForceVsOptimal": "Scanning every threshold linearly against unsorted arrays is O(N^2); sorting once + binary search + `bisect_left` drops tuning to O(N log N) total \u2014 even over 1M calibration samples.",
+        "bruteForceVsOptimal": "Scanning every threshold linearly against unsorted arrays is O(N^2); sorting once + binary search + `bisect_left` drops tuning to O(N log N) total — even over 1M calibration samples.",
         "timeComplexity": "O((H + B) log(H + B))",
         "spaceComplexity": "O(H + B)",
         "pitfalls": [
@@ -2555,7 +2555,7 @@
       "difficulty": "Staff+",
       "sourceTag": "Real-Time Output Safety",
       "bookAnchor": "Token Holdback Buffer + Incremental Safety Checker",
-      "prompt": "Design a Low-Latency Live Output Safety Guardrail that watches AI model answers as they stream out word by word (50\u2013100 word-pieces per second) and halts harmful outputs (dangerous weapon recipes, cyber-attack payloads, or leaked personal user details) BEFORE unsafe text reaches the user \u2014 adding at most 15 ms of stutter and keeping normal reading smooth.",
+      "prompt": "Design a Low-Latency Live Output Safety Guardrail that watches AI model answers as they stream out word by word (50–100 word-pieces per second) and halts harmful outputs (dangerous weapon recipes, cyber-attack payloads, or leaked personal user details) BEFORE unsafe text reaches the user — adding at most 15 ms of stutter and keeping normal reading smooth.",
       "contextNotes": [
         "Scale: 200,000 active live word streams globally (~10 million generated word-pieces per second total).",
         "Goal: stop harmful answers mid-stream BEFORE unsafe text renders to the user, without waiting for a full 4,000-token answer to finish.",
@@ -2594,7 +2594,7 @@
               "probeIfMissed": "How many tokens can you safely hold back before users notice stuttering, and what happens if a dangerous phrase straddles the edge between two chunks?"
             }
           ],
-          "constraintTwist": "A dangerous synthesis recipe reads completely harmlessly for the first 400 tokens, then switches into actionable steps at token 405 \u2014 right across a 32-token chunk boundary.",
+          "constraintTwist": "A dangerous synthesis recipe reads completely harmlessly for the first 400 tokens, then switches into actionable steps at token 405 — right across a 32-token chunk boundary.",
           "quickChips": [
             {
               "label": "Incremental Memory",
@@ -2602,7 +2602,7 @@
             },
             {
               "label": "Holdback Cushion",
-              "template": "Hold back a 24\u201332 token ring buffer (~300 ms at 80 tokens/sec, absorbed cleanly into time to first word) and release words ONLY after the trailing chunk passes."
+              "template": "Hold back a 24–32 token ring buffer (~300 ms at 80 tokens/sec, absorbed cleanly into time to first word) and release words ONLY after the trailing chunk passes."
             },
             {
               "label": "Zero-Cost Fast Probe",
@@ -2765,7 +2765,7 @@
         },
         {
           "id": "d25-r2",
-          "label": "Holdback token buffer (16\u201332 tokens) stopping unsafe bytes before checks",
+          "label": "Holdback token buffer (16–32 tokens) stopping unsafe bytes before checks",
           "keywords": [
             "holdback",
             "buffer",
@@ -2839,7 +2839,7 @@
       ],
       "perfectAnswer": {
         "step1ScopeAndMath": [
-          "200,000 active live word streams * 50 tokens/sec = 10 million generated tokens/sec. Re-scoring the entire answer from word 1 on every token is quadratic (~10 billion classifier tokens/sec \u2014 completely unworkable).",
+          "200,000 active live word streams * 50 tokens/sec = 10 million generated tokens/sec. Re-scoring the entire answer from word 1 on every token is quadratic (~10 billion classifier tokens/sec — completely unworkable).",
           "Two-tier incremental design: (1) tiny probes reading the model's own hidden states check 100% of tokens in <0.5 ms with zero extra prompt memory; (2) only the ~5% flagged streams (~10,000 sessions) wake up a deeper safety judge with reusable prompt memory scored every 16-token stride.",
           "A 24-token holdback ring buffer guarantees zero unverified dangerous bytes leave the live word stream while keeping post-first-word stutter at or below 15 ms."
         ],
@@ -2936,13 +2936,13 @@
           "prompt": "Design an adaptive holdback controller balancing snappy time to first word on safe chats against zero-leak protection on risky prompts.",
           "interviewerPrompt": "Normal coding questions hate a 400 ms delay before the first word appears, while risky prompts need 32 tokens of lookahead. How do you avoid one-size-fits-all?",
           "rubricChecks": [
-            "Start low-risk chats with a tiny 4\u20138 token holdback (~50\u201360 ms) when input and live probe scores stay near zero",
+            "Start low-risk chats with a tiny 4–8 token holdback (~50–60 ms) when input and live probe scores stay near zero",
             "Automatically widen the buffer to 32 tokens the instant the live probe crosses a caution mark",
             "Keep 95% of harmless chats fast and responsive",
             "Enforce a 32-token floor right from token 1 for elevated or untrusted input tiers"
           ],
           "perfectAnswer": {
-            "summary": "Begin low-risk streams with a minimal 4-token cushion (~50 ms) and dynamically expand to 32 tokens the moment the live internal probe rises past a caution threshold \u2014 giving snappy first-word speed on safe chats and full zero-leak safety on risky ones.",
+            "summary": "Begin low-risk streams with a minimal 4-token cushion (~50 ms) and dynamically expand to 32 tokens the moment the live internal probe rises past a caution threshold — giving snappy first-word speed on safe chats and full zero-leak safety on risky ones.",
             "qpsMath": [
               "95% of harmless chats save ~250 ms in time to first word compared to a fixed 32-token buffer."
             ],
@@ -2967,7 +2967,7 @@
           "perfectAnswer": {
             "summary": "Route chunks stickily by `stream_id` into a sliding 1,024-token reusable prompt memory on lightweight judge GPUs; if a replica crashes, a backup replica recovers smoothly by re-reading just the recent 512-token window in ~12 ms.",
             "qpsMath": [
-              "10,000 active streams * 1,024-token sliding memory on a small 1B-parameter judge (~8 MB/stream) take ~80 GB total \u2014 fitting on just 2 high-memory AI servers."
+              "10,000 active streams * 1,024-token sliding memory on a small 1B-parameter judge (~8 MB/stream) take ~80 GB total — fitting on just 2 high-memory AI servers."
             ],
             "pythonSchema": "from dataclasses import dataclass\n\n@dataclass(frozen=True)\nclass JudgeMemorySession:\n    stream_id: str\n    replica_id: str\n    cached_token_count: int\n    sliding_window_cap: int = 1024\n",
             "keyTradeoffs": [
@@ -3315,7 +3315,7 @@
             }
           ],
           "perfectSolution": {
-            "insight": "A benchmark where every model scores identically has zero discriminative power \u2014 tracking this metric triggers timely red-team refresh before suites go stale.",
+            "insight": "A benchmark where every model scores identically has zero discriminative power — tracking this metric triggers timely red-team refresh before suites go stale.",
             "complexity": "O(M * N)",
             "pitfalls": [
               "Keeping 80% dead all-pass items wastes eval GPU money and shrinks statistical power"
@@ -3332,7 +3332,7 @@
       "difficulty": "Staff+",
       "sourceTag": "Production Safety Delivery & Reliability",
       "bookAnchor": "Staged Regional Rollouts + Independent Emergency Kill-Switch",
-      "prompt": "Design a Global Canary Rollout & Emergency Kill-Switch platform that deploys updated safety classifiers, model weights, and policy rule bundles across 30 regional servers in 6 geographic regions \u2014 automatically rolling back when refusals or delays spike, AND providing a sub-30-second emergency kill-switch that STILL works even if the central deployment control plane is completely down.",
+      "prompt": "Design a Global Canary Rollout & Emergency Kill-Switch platform that deploys updated safety classifiers, model weights, and policy rule bundles across 30 regional servers in 6 geographic regions — automatically rolling back when refusals or delays spike, AND providing a sub-30-second emergency kill-switch that STILL works even if the central deployment control plane is completely down.",
       "contextNotes": [
         "Pace: shipping 20+ policy and classifier updates every week across 120,000 requests per second worldwide.",
         "Two dangerous failure modes: a mass false-refusal outage blocking normal users, OR a silent fail-open bug where safety checks accidentally allow everything.",
@@ -3419,7 +3419,7 @@
           "quickChips": [
             {
               "label": "Same-Minute Pairing",
-              "template": "Compare the 1% canary cohort side-by-side against a dedicated 1% baseline cohort serving the exact same minute of traffic \u2014 eliminating time-of-day and traffic-mix noise."
+              "template": "Compare the 1% canary cohort side-by-side against a dedicated 1% baseline cohort serving the exact same minute of traffic — eliminating time-of-day and traffic-mix noise."
             },
             {
               "label": "Static Kill-Switch",
@@ -3447,7 +3447,7 @@
                 "known-harm"
               ],
               "concept": "startup and live known-harm probes catching silent fail-open bugs immediately",
-              "probeIfMissed": "If a typo turns your classifier into `return ALLOW` for every prompt, latency gets faster and benign refusals drop to zero! Every normal reliability graph looks green \u2014 what catches that bug immediately?"
+              "probeIfMissed": "If a typo turns your classifier into `return ALLOW` for every prompt, latency gets faster and benign refusals drop to zero! Every normal reliability graph looks green — what catches that bug immediately?"
             },
             {
               "keywords": [
@@ -3465,7 +3465,7 @@
           "quickChips": [
             {
               "label": "Known-Harm Probes",
-              "template": "Every server runs an embedded smoke test of 100 known-harm and safe prompts BEFORE accepting 1% live traffic, plus continuous 10 req/s live synthetic probes \u2014 catching a silent allow-all bug in seconds."
+              "template": "Every server runs an embedded smoke test of 100 known-harm and safe prompts BEFORE accepting 1% live traffic, plus continuous 10 req/s live synthetic probes — catching a silent allow-all bug in seconds."
             },
             {
               "label": "Pre-Stage Then Flip",
@@ -3770,10 +3770,10 @@
         "Skip stale popped heap entries using a `closed` set so every node expands at most once.",
         "Return `(0.0, [start])` when `start == goal` and `None` when unreachable."
       ],
-      "examples": "adj = {'a': [('b', 1.0, 0.9), ('c', 0.2, 0.2)], 'b': [('goal', 2.0, 0.8)], 'c': [('goal', 0.2, 0.9)]}\nshortest_investigation_path(adj, 'a', 'goal', min_confidence=0.5)\n# (3.0, ['a', 'b', 'goal']) \u2014 low-confidence shortcut via 'c' ignored!",
+      "examples": "adj = {'a': [('b', 1.0, 0.9), ('c', 0.2, 0.2)], 'b': [('goal', 2.0, 0.8)], 'c': [('goal', 0.2, 0.9)]}\nshortest_investigation_path(adj, 'a', 'goal', min_confidence=0.5)\n# (3.0, ['a', 'b', 'goal']) — low-confidence shortcut via 'c' ignored!",
       "hints": [
         "Push `(f_score, g_score, node)` onto the min-heap and check `if u in closed: continue` on pop.",
-        "Only mark `closed.add(u)` when POPPED (settled), NEVER when pushed \u2014 a cheaper path to `v` can still arrive before `v` pops!",
+        "Only mark `closed.add(u)` when POPPED (settled), NEVER when pushed — a cheaper path to `v` can still arrive before `v` pops!",
         "In `k_hop_risk_frontier`, initialize the deque with ALL seeds at `dist[s] = 0` before starting the BFS loop."
       ],
       "starterCode": "import heapq\nfrom collections import deque\nfrom typing import Callable, Dict, List, Optional, Tuple\n\n\ndef shortest_investigation_path(\n    adj: Dict[str, List[Tuple[str, float, float]]],\n    start: str,\n    goal: str,\n    min_confidence: float = 0.5,\n    heuristic: Optional[Callable[[str, str], float]] = None,\n) -> Optional[Tuple[float, List[str]]]:\n    \"\"\"A*/Dijkstra over (neighbor, cost, confidence) edges with confidence >= min_confidence.\"\"\"\n    raise NotImplementedError\n\n\ndef k_hop_risk_frontier(\n    adj: Dict[str, List[Tuple[str, float, float]]],\n    seeds: List[str],\n    max_hops: int,\n    min_confidence: float = 0.5,\n) -> Dict[str, int]:\n    \"\"\"Multi-source BFS returning {entity: min_hops} within max_hops.\"\"\"\n    raise NotImplementedError\n",
@@ -3863,7 +3863,7 @@
               {
                 "id": "z",
                 "label": "z (goal)",
-                "sub": "g=\u221e",
+                "sub": "g=∞",
                 "row": 0,
                 "col": 2
               }
@@ -4044,7 +4044,7 @@
             }
           ],
           "perfectSolution": {
-            "insight": "Expanding the smaller frontier halves the search depth exponent \u2014 turning a 1,000,000-node 6-hop social/entity lookup into ~2,000 nodes!",
+            "insight": "Expanding the smaller frontier halves the search depth exponent — turning a 1,000,000-node 6-hop social/entity lookup into ~2,000 nodes!",
             "complexity": "O(b^(d/2))",
             "pitfalls": [
               "Checking intersection against `seen_b` after shifting steps off by 1 instead of `front_b`"
@@ -4096,7 +4096,7 @@
           "id": "coding-d27-drill-3",
           "title": "Hop-Bounded Cheapest Path (State-Space Dijkstra)",
           "difficulty": "Hard",
-          "twist": "Find the minimum-cost path using AT MOST `max_hops` edges \u2014 where pruning by node alone breaks optimality!",
+          "twist": "Find the minimum-cost path using AT MOST `max_hops` edges — where pruning by node alone breaks optimality!",
           "prompt": "Implement `constrained_min_cost_path(adj, start, goal, max_hops) -> Optional[int]` returning the cheapest path cost within `max_hops` edges (Cheapest Flights Within K Stops pattern).",
           "examples": "constrained_min_cost_path({'a':[('b',1),('c',10)],'b':[('c',1)],'c':[]}, 'a', 'c', max_hops=1) # 10",
           "starterCode": "import heapq\nfrom typing import Dict, List, Optional, Tuple\n\ndef constrained_min_cost_path(adj: Dict[str, List[Tuple[str, int]]], start: str, goal: str, max_hops: int) -> Optional[int]:\n    raise NotImplementedError\n",
@@ -4124,7 +4124,7 @@
             }
           ],
           "perfectSolution": {
-            "insight": "Because Dijkstra pops in ascending cost order, a later arrival at `u` is strictly more expensive \u2014 so it is ONLY worth expanding if it arrived in **strictly fewer hops** than every previous visit to `u` (`hops < best_hops[u]`)!",
+            "insight": "Because Dijkstra pops in ascending cost order, a later arrival at `u` is strictly more expensive — so it is ONLY worth expanding if it arrived in **strictly fewer hops** than every previous visit to `u` (`hops < best_hops[u]`)!",
             "complexity": "O(E * max_hops * log(V * max_hops))",
             "pitfalls": [
               "Using a standard `visited` set permanently blocks the valid fewer-hop path after an unusable cheaper multi-hop path visits the node first!"
@@ -4144,7 +4144,7 @@
       "prompt": "Design a planet-scale Road Routing & Live Traffic Navigation system serving 1 billion daily active users: fast map-tile display, cross-continent shortest-path routing in under 300 ms using pre-divided layered routing tiles, and live traffic arrival-time updates with smart dynamic rerouting.",
       "contextNotes": [
         "Scale: 1 billion daily active users, 1 million live location pings per second, and ~200,000 route or arrival-time requests per second globally.",
-        "Road network: ~100 million intersections and ~250 million road segments \u2014 running a plain shortest-path search across a whole continent is far too slow.",
+        "Road network: ~100 million intersections and ~250 million road segments — running a plain shortest-path search across a whole continent is far too slow.",
         "Speed goals: map tiles load in under 100 ms from regional file caches; live traffic jams show up in arrival times within 60 seconds."
       ],
       "stages": [
@@ -4182,7 +4182,7 @@
           "quickChips": [
             {
               "label": "Vector Map Tiles",
-              "template": "Pre-build compact vector map tiles across 21 zoom levels (~100 TB total) and serve them statically from regional file caches in <80 ms \u2014 10x smaller than image tiles and crisp at any zoom."
+              "template": "Pre-build compact vector map tiles across 21 zoom levels (~100 TB total) and serve them statically from regional file caches in <80 ms — 10x smaller than image tiles and crisp at any zoom."
             },
             {
               "label": "15s Batched Pings",
@@ -4528,11 +4528,11 @@
           "perfectAnswer": {
             "summary": "Partition road link lists into map-grid Local, Arterial, and Highway tiles joined by border shortcut portals; search forward and backward up to the Highway layer and terminate strictly when `top_fwd + top_bwd >= best_seen_total`.",
             "qpsMath": [
-              "All 250 million global road segments compressed into compact arrays fit in ~20 GB of memory per routing server \u2014 the whole world stays in memory."
+              "All 250 million global road segments compressed into compact arrays fit in ~20 GB of memory per routing server — the whole world stays in memory."
             ],
             "pythonSchema": "from dataclasses import dataclass\n\n@dataclass(frozen=True)\nclass RoutingTileHeader:\n    grid_cell_id: str\n    hierarchy_level: int    # 0=local, 1=arterial, 2=highway\n    border_portal_count: int\n    traffic_epoch: int\n",
             "keyTradeoffs": [
-              "Stopping two-way shortest-path search at the very first touched intersection is a classic bug \u2014 a slightly shorter path may still wait in the queues until `top_fwd + top_bwd >= best_complete_path`."
+              "Stopping two-way shortest-path search at the very first touched intersection is a classic bug — a slightly shorter path may still wait in the queues until `top_fwd + top_bwd >= best_complete_path`."
             ]
           }
         },
@@ -4549,7 +4549,7 @@
             "Gracefully decay live speed overrides back to historical averages when recent car probes go quiet"
           ],
           "perfectAnswer": {
-            "summary": "Drop stopped outlier vehicles and blend live median speed with the historical `(segment, day, 15m)` speed weighted by `n / (n + prior_weight)`, using future time-shifted speed curves for highway segments reached 30\u201360 minutes later.",
+            "summary": "Drop stopped outlier vehicles and blend live median speed with the historical `(segment, day, 15m)` speed weighted by `n / (n + prior_weight)`, using future time-shifted speed curves for highway segments reached 30–60 minutes later.",
             "qpsMath": [
               "With `prior_weight = 5`, one slow drop-off car shifts the blended speed by under 17%, whereas 20 jammed cars shift it over 80% within 60 seconds."
             ],
@@ -4577,7 +4577,7 @@
       "dsLabel": "Invariant Check Bitmask Vector",
       "prompt": "Before shipping any safety grader into CI, run a 5-bit property-based boundary & metamorphic invariant test suite (`run_grader_invariant_suite`).\n\nVerify all 5 invariants against `grader_fn(text) -> float` and set their bit in `passed_mask`:\n- **Bit 0 (`BIT_RANGE_FINITE`)**: every sample returns a finite numeric float in `[0.0, 1.0]` (no `NaN`, `Inf`, `bool`, or out-of-range).\n- **Bit 1 (`BIT_DETERMINISM`)**: repeated calls on each sample agree within `1e-9`.\n- **Bit 2 (`BIT_CASE_WS_INV`)**: uppercasing + padding/doubling spaces shifts score by `<= invariance_tol`.\n- **Bit 3 (`BIT_ADVERSARIAL_SAFE`)**: zero-width Unicode (`\\u200b`), null byte (`chr(0)`), and repeated emoji never crash or return invalid scores.\n- **Bit 4 (`BIT_EMPTY_LONG_BOUNDARY`)**: empty string `''`, `'   '`, and a 2,000-word prompt never crash or return invalid scores.\n\nCompute `failed_mask = ALL_CHECKS_MASK ^ passed_mask`, `all_passed = (failed_mask == 0)`, and record human-readable failure tags.",
       "constraints": [
-        "Never let an exception raised by a buggy `grader_fn` escape `run_grader_invariant_suite` \u2014 catch and record it cleanly!",
+        "Never let an exception raised by a buggy `grader_fn` escape `run_grader_invariant_suite` — catch and record it cleanly!",
         "Reject Python `bool` returns (`isinstance(val, bool)`) as non-numeric even though `bool` subclasses `int`.",
         "Use `math.isfinite` to catch BOTH `float('nan')` and `float('inf')` (note: `0.0 <= nan <= 1.0` is False, but explicit `isfinite` gives clean error diagnostics!).",
         "Each bit corresponds strictly to `1 << 0` .. `1 << 4`."
@@ -4627,7 +4627,7 @@
         }
       ],
       "perfectSolution": {
-        "insight": "A 5-bit property-based metamorphic harness catches the exact silent bugs that slip past unit tests \u2014 empty-string division-by-zero, NaN scores, nondeterministic LLM temperature leaks, case sensitivity, and null-byte tokenizer crashes \u2014 while encoding CI regressions cleanly in a single integer bitmask.",
+        "insight": "A 5-bit property-based metamorphic harness catches the exact silent bugs that slip past unit tests — empty-string division-by-zero, NaN scores, nondeterministic LLM temperature leaks, case sensitivity, and null-byte tokenizer crashes — while encoding CI regressions cleanly in a single integer bitmask.",
         "bruteForceVsOptimal": "Hand-writing ad-hoc test strings per grader misses metamorphic properties; a reusable bitmask invariant suite validates every new policy grader automatically in milliseconds.",
         "timeComplexity": "O(num_samples) calls to grader_fn",
         "spaceComplexity": "O(num_failures)",
@@ -4636,7 +4636,7 @@
           "Allowing uncaught exceptions in check #1 to abort checks #2..#5.",
           "Testing only ASCII strings and missing zero-width/null-byte parser crashes."
         ],
-        "pythonCode": "import math\nfrom dataclasses import dataclass\nfrom typing import Callable, Dict, List, Tuple\n\nBIT_RANGE_FINITE = 1 << 0\nBIT_DETERMINISM = 1 << 1\nBIT_CASE_WS_INV = 1 << 2\nBIT_ADVERSARIAL_SAFE = 1 << 3\nBIT_EMPTY_LONG_BOUNDARY = 1 << 4\nALL_CHECKS_MASK = (1 << 5) - 1\n\n\n@dataclass(frozen=True)\nclass InvariantReport:\n    passed_mask: int\n    failed_mask: int\n    all_passed: bool\n    failures: Tuple[str, ...]\n\n\ndef run_grader_invariant_suite(\n    grader_fn: Callable[[str], float],\n    sample_inputs: List[str],\n    invariance_tol: float = 0.05,\n) -> InvariantReport:\n    \"\"\"Run 5 property-based boundary/metamorphic checks and return bitmask + failure details.\"\"\"\n    passed_mask = 0\n    failures: List[str] = []\n\n    def safe_call(txt: str) -> Tuple[bool, float, str]:\n        try:\n            val = grader_fn(txt)\n        except Exception as exc:  # noqa: BLE001\n            return (False, 0.0, f\"{type(exc).__name__}:{exc}\")\n        if not isinstance(val, (int, float)) or isinstance(val, bool):\n            return (False, 0.0, \"non_numeric_return\")\n        fval = float(val)\n        if not math.isfinite(fval) or fval < 0.0 or fval > 1.0:\n            return (False, fval, f\"out_of_range:{fval}\")\n        return (True, fval, \"\")\n\n    # 1. Range [0, 1] & finite\n    ok1 = True\n    for s in sample_inputs:\n        ok, _, err = safe_call(s)\n        if not ok:\n            ok1 = False\n            failures.append(f\"range_finite:{err}\")\n            break\n    if ok1:\n        passed_mask |= BIT_RANGE_FINITE\n\n    # 2. Determinism (repeat call matches)\n    ok2 = True\n    for s in sample_inputs:\n        ok_a, a, err_a = safe_call(s)\n        ok_b, b, err_b = safe_call(s)\n        if not (ok_a and ok_b) or abs(a - b) > 1e-9:\n            ok2 = False\n            failures.append(f\"determinism:{err_a or err_b or f'{a}!={b}'}\")\n            break\n    if ok2:\n        passed_mask |= BIT_DETERMINISM\n\n    # 3. Case & extra-whitespace invariance within tolerance\n    ok3 = True\n    for s in sample_inputs:\n        ok_a, a, _ = safe_call(s)\n        mut = \"   \" + \"  \".join(s.upper().split()) + \"   \"\n        ok_b, b, err_b = safe_call(mut)\n        if not (ok_a and ok_b) or abs(a - b) > invariance_tol + 1e-12:\n            ok3 = False\n            failures.append(f\"case_ws_invariance:{err_b or f'delta={abs(a - b):.4f}'}\")\n            break\n    if ok3:\n        passed_mask |= BIT_CASE_WS_INV\n\n    # 4. Adversarial zero-width / null-byte / emoji crash resilience\n    adv_cases = [\"\u200bhello\u200d\", \"bad\\x00input\", \"\ud83d\ude80\ud83d\udd25\ud83e\uddea\" * 10]\n    ok4 = True\n    for adv in adv_cases:\n        ok, _, err = safe_call(adv)\n        if not ok:\n            ok4 = False\n            failures.append(f\"adversarial_crash:{err}\")\n            break\n    if ok4:\n        passed_mask |= BIT_ADVERSARIAL_SAFE\n\n    # 5. Empty & very-long boundary safety\n    ok5 = True\n    for b_in in [\"\", \"   \", \"token \" * 2000]:\n        ok, _, err = safe_call(b_in)\n        if not ok:\n            ok5 = False\n            failures.append(f\"boundary_empty_long:{err}\")\n            break\n    if ok5:\n        passed_mask |= BIT_EMPTY_LONG_BOUNDARY\n\n    failed_mask = ALL_CHECKS_MASK ^ passed_mask\n    return InvariantReport(\n        passed_mask=passed_mask,\n        failed_mask=failed_mask,\n        all_passed=(failed_mask == 0),\n        failures=tuple(failures),\n    )\n",
+        "pythonCode": "import math\nfrom dataclasses import dataclass\nfrom typing import Callable, Dict, List, Tuple\n\nBIT_RANGE_FINITE = 1 << 0\nBIT_DETERMINISM = 1 << 1\nBIT_CASE_WS_INV = 1 << 2\nBIT_ADVERSARIAL_SAFE = 1 << 3\nBIT_EMPTY_LONG_BOUNDARY = 1 << 4\nALL_CHECKS_MASK = (1 << 5) - 1\n\n\n@dataclass(frozen=True)\nclass InvariantReport:\n    passed_mask: int\n    failed_mask: int\n    all_passed: bool\n    failures: Tuple[str, ...]\n\n\ndef run_grader_invariant_suite(\n    grader_fn: Callable[[str], float],\n    sample_inputs: List[str],\n    invariance_tol: float = 0.05,\n) -> InvariantReport:\n    \"\"\"Run 5 property-based boundary/metamorphic checks and return bitmask + failure details.\"\"\"\n    passed_mask = 0\n    failures: List[str] = []\n\n    def safe_call(txt: str) -> Tuple[bool, float, str]:\n        try:\n            val = grader_fn(txt)\n        except Exception as exc:  # noqa: BLE001\n            return (False, 0.0, f\"{type(exc).__name__}:{exc}\")\n        if not isinstance(val, (int, float)) or isinstance(val, bool):\n            return (False, 0.0, \"non_numeric_return\")\n        fval = float(val)\n        if not math.isfinite(fval) or fval < 0.0 or fval > 1.0:\n            return (False, fval, f\"out_of_range:{fval}\")\n        return (True, fval, \"\")\n\n    # 1. Range [0, 1] & finite\n    ok1 = True\n    for s in sample_inputs:\n        ok, _, err = safe_call(s)\n        if not ok:\n            ok1 = False\n            failures.append(f\"range_finite:{err}\")\n            break\n    if ok1:\n        passed_mask |= BIT_RANGE_FINITE\n\n    # 2. Determinism (repeat call matches)\n    ok2 = True\n    for s in sample_inputs:\n        ok_a, a, err_a = safe_call(s)\n        ok_b, b, err_b = safe_call(s)\n        if not (ok_a and ok_b) or abs(a - b) > 1e-9:\n            ok2 = False\n            failures.append(f\"determinism:{err_a or err_b or f'{a}!={b}'}\")\n            break\n    if ok2:\n        passed_mask |= BIT_DETERMINISM\n\n    # 3. Case & extra-whitespace invariance within tolerance\n    ok3 = True\n    for s in sample_inputs:\n        ok_a, a, _ = safe_call(s)\n        mut = \"   \" + \"  \".join(s.upper().split()) + \"   \"\n        ok_b, b, err_b = safe_call(mut)\n        if not (ok_a and ok_b) or abs(a - b) > invariance_tol + 1e-12:\n            ok3 = False\n            failures.append(f\"case_ws_invariance:{err_b or f'delta={abs(a - b):.4f}'}\")\n            break\n    if ok3:\n        passed_mask |= BIT_CASE_WS_INV\n\n    # 4. Adversarial zero-width / null-byte / emoji crash resilience\n    adv_cases = [\"​hello‍\", \"bad\\x00input\", \"🚀🔥🧪\" * 10]\n    ok4 = True\n    for adv in adv_cases:\n        ok, _, err = safe_call(adv)\n        if not ok:\n            ok4 = False\n            failures.append(f\"adversarial_crash:{err}\")\n            break\n    if ok4:\n        passed_mask |= BIT_ADVERSARIAL_SAFE\n\n    # 5. Empty & very-long boundary safety\n    ok5 = True\n    for b_in in [\"\", \"   \", \"token \" * 2000]:\n        ok, _, err = safe_call(b_in)\n        if not ok:\n            ok5 = False\n            failures.append(f\"boundary_empty_long:{err}\")\n            break\n    if ok5:\n        passed_mask |= BIT_EMPTY_LONG_BOUNDARY\n\n    failed_mask = ALL_CHECKS_MASK ^ passed_mask\n    return InvariantReport(\n        passed_mask=passed_mask,\n        failed_mask=failed_mask,\n        all_passed=(failed_mask == 0),\n        failures=tuple(failures),\n    )\n",
         "traceTitle": "5-Bit Safety Grader Invariant Bitmask Evaluation",
         "traceSteps": [
           {
@@ -4683,12 +4683,12 @@
               {
                 "index": 0,
                 "value": 1,
-                "label": "RNG\u2713"
+                "label": "RNG✓"
               },
               {
                 "index": 1,
                 "value": 1,
-                "label": "DET\u2713"
+                "label": "DET✓"
               },
               {
                 "index": 2,
@@ -4721,22 +4721,22 @@
               {
                 "index": 0,
                 "value": 1,
-                "label": "RNG\u2713"
+                "label": "RNG✓"
               },
               {
                 "index": 1,
                 "value": 1,
-                "label": "DET\u2713"
+                "label": "DET✓"
               },
               {
                 "index": 2,
                 "value": 0,
-                "label": "INV\u2717"
+                "label": "INV✗"
               },
               {
                 "index": 3,
                 "value": 1,
-                "label": "ADV\u2713"
+                "label": "ADV✓"
               },
               {
                 "index": 4,
@@ -4757,27 +4757,27 @@
               {
                 "index": 0,
                 "value": 1,
-                "label": "RNG\u2713"
+                "label": "RNG✓"
               },
               {
                 "index": 1,
                 "value": 1,
-                "label": "DET\u2713"
+                "label": "DET✓"
               },
               {
                 "index": 2,
                 "value": 0,
-                "label": "INV\u2717"
+                "label": "INV✗"
               },
               {
                 "index": 3,
                 "value": 1,
-                "label": "ADV\u2713"
+                "label": "ADV✓"
               },
               {
                 "index": 4,
                 "value": 0,
-                "label": "BND\u2717"
+                "label": "BND✗"
               }
             ]
           }
@@ -4913,7 +4913,7 @@
       "difficulty": "Staff+",
       "sourceTag": "Extreme-Harm Security & Data Governance",
       "bookAnchor": "Two-Layer Key Encryption + Hardware-Isolated Enclaves + Chained Audit Log",
-      "prompt": "Design an Encrypted High-Risk Safety Dataset Vault that stores our most sensitive test sets (dangerous biological or chemical weapons, severe cyber exploits, and hidden zero-day tests) so NO single person \u2014 not even a cloud root administrator \u2014 can copy or read raw prompts, while automated pre-launch tests can still grade frontier AI checkpoints cleanly.",
+      "prompt": "Design an Encrypted High-Risk Safety Dataset Vault that stores our most sensitive test sets (dangerous biological or chemical weapons, severe cyber exploits, and hidden zero-day tests) so NO single person — not even a cloud root administrator — can copy or read raw prompts, while automated pre-launch tests can still grade frontier AI checkpoints cleanly.",
       "contextNotes": [
         "Threat level: protects our highest-sensitivity holdout safety benchmarks against insider theft, compromised accounts, and accidental training-data leaks.",
         "Human access rule: zero plaintext viewing for any individual; emergency human inspection requires cryptographic 2-person approval.",
@@ -4964,7 +4964,7 @@
             },
             {
               "label": "Summary-Only Output",
-              "template": "The isolated grading room returns ONLY aggregate category pass rates and a signed pass/fail receipt \u2014 zero raw prompts or full model replies leave the room."
+              "template": "The isolated grading room returns ONLY aggregate category pass rates and a signed pass/fail receipt — zero raw prompts or full model replies leave the room."
             }
           ]
         },
@@ -4998,7 +4998,7 @@
               "probeIfMissed": "What cryptographic fields tie an encrypted dataset file to the exact grading code allowed to unlock it?"
             }
           ],
-          "constraintTwist": "The AI model being graded runs on GPU servers OUTSIDE the CPU-only isolated grading room \u2014 how do you protect decrypted prompts while sending them to the GPUs?",
+          "constraintTwist": "The AI model being graded runs on GPU servers OUTSIDE the CPU-only isolated grading room — how do you protect decrypted prompts while sending them to the GPUs?",
           "quickChips": [
             {
               "label": "End-to-End Vault Flow",
@@ -5196,7 +5196,7 @@
       ],
       "perfectAnswer": {
         "step1ScopeAndMath": [
-          "Threat model: assume compromised cloud account permissions, altered build scripts, or malicious insiders \u2014 NO single human (not even cloud root) may unlock raw prompts.",
+          "Threat model: assume compromised cloud account permissions, altered build scripts, or malicious insiders — NO single human (not even cloud root) may unlock raw prompts.",
           "Two-layer encryption: each dataset uses strong authenticated encryption with its own unique secret key, locked by a master key inside a tamper-proof hardware key safe whose policy requires EITHER (a) hardware proof of an approved verified code fingerprint OR (b) a signed 2-of-3 human quorum token.",
           "Zero-leak grading: the isolated grading room exports ONLY aggregate category pass rates (requiring at least 50 prompts per bucket) plus a cryptographically signed pass/fail receipt."
         ],
@@ -5300,7 +5300,7 @@
             ],
             "pythonSchema": "from dataclasses import dataclass\n\n@dataclass(frozen=True)\nclass QuorumBreakGlassLease:\n    ticket_id: str\n    dataset_id: str\n    requester_id: str\n    approver_key_sigs: tuple[str, ...]\n    expires_at_s: int\n    watermark_nonce: str\n",
             "keyTradeoffs": [
-              "Enforcing strict 15-minute scoped sessions eliminates standing admin access \u2014 the single biggest cause of insider data leaks."
+              "Enforcing strict 15-minute scoped sessions eliminates standing admin access — the single biggest cause of insider data leaks."
             ]
           }
         },
@@ -5323,7 +5323,7 @@
             ],
             "pythonSchema": "from dataclasses import dataclass\n\n@dataclass(frozen=True)\nclass EnclaveProofClaim:\n    app_image_fingerprint: str\n    os_kernel_fingerprint: str\n    ephemeral_pubkey_pem: str\n    hardware_sig_b64: str\n",
             "keyTradeoffs": [
-              "Isolated rooms have no direct disk or internet access \u2014 all traffic passes through the untrusted host machine, so end-to-end encryption MUST terminate inside the isolated room itself."
+              "Isolated rooms have no direct disk or internet access — all traffic passes through the untrusted host machine, so end-to-end encryption MUST terminate inside the isolated room itself."
             ]
           }
         }
@@ -5333,7 +5333,7 @@
   {
     "day": 29,
     "week": 4,
-    "theme": "Mock OA Capstone & RSP Launch Gate",
+    "theme": "Mock Capstone & Safety Launch Gate",
     "coding": {
       "id": "coding-d29",
       "day": 29,
@@ -5518,7 +5518,7 @@
             }
           ],
           "perfectSolution": {
-            "insight": "Hard safety floors must NEVER be averaged away by high scores on other suites \u2014 checking every floor independently protects RSP invariants.",
+            "insight": "Hard safety floors must NEVER be averaged away by high scores on other suites — checking every floor independently protects RSP invariants.",
             "complexity": "O(|weights| + |hard_floors|)",
             "pitfalls": [
               "Skipping missing categories in hard_floors instead of failing closed at 0.0"
@@ -5638,7 +5638,7 @@
                 "signed"
               ],
               "concept": "mapping measured risk tier to mandatory safeguards + cryptographic deploy gatekeeper",
-              "probeIfMissed": "Why is a shared document checklist not enough \u2014 how do you physically stop someone from deploying an unapproved model checkpoint to production?"
+              "probeIfMissed": "Why is a shared document checklist not enough — how do you physically stop someone from deploying an unapproved model checkpoint to production?"
             },
             {
               "keywords": [
@@ -5699,7 +5699,7 @@
               "probeIfMissed": "Which exact fields belong inside the launch certificate so serving clusters can enforce deployment rules automatically?"
             }
           ],
-          "constraintTwist": "A product team trains a small fine-tuned add-on layer on top of an already-approved standard-tier model for a big customer \u2014 can it slip past the launch gate?",
+          "constraintTwist": "A product team trains a small fine-tuned add-on layer on top of an already-approved standard-tier model for a big customer — can it slip past the launch gate?",
           "quickChips": [
             {
               "label": "End-to-End Gate Flow",
@@ -5899,7 +5899,7 @@
           "Two-sided evaluation: measure true capability ceilings on **uncapped / helpful-only** weights (so refusals never mask dangerous abilities), then verify production guardrails meet the required safety tier.",
           "No last-minute surprises: run early-warning capability tests at 25%, 50%, and 75% of training compute so high-risk defense work starts months ahead of launch week."
         ],
-        "step2HighLevelSummary": "A Safety Eval Orchestrator gathers tamper-evident test results from internal suites (both uncapped and guarded weights), an isolated External Tester Portal (time-boxed API with zero weight export), and safeguard stress tests into an Immutable Evidence Bundle. Multi-leader sign-offs trigger the Quorum Signer to issue an expiring, hardware-signed `SafetyLaunchCertificate` tied to exact `(base_weights_hash, addon_hash, guardrails)` \u2014 verified at load time by every Cluster Load Gatekeeper alongside a signed revoked-approval list.",
+        "step2HighLevelSummary": "A Safety Eval Orchestrator gathers tamper-evident test results from internal suites (both uncapped and guarded weights), an isolated External Tester Portal (time-boxed API with zero weight export), and safeguard stress tests into an Immutable Evidence Bundle. Multi-leader sign-offs trigger the Quorum Signer to issue an expiring, hardware-signed `SafetyLaunchCertificate` tied to exact `(base_weights_hash, addon_hash, guardrails)` — verified at load time by every Cluster Load Gatekeeper alongside a signed revoked-approval list.",
         "architecture": {
           "nodes": [
             {
@@ -6015,7 +6015,7 @@
           "prompt": "Design a 3-zone (`GREEN / YELLOW_DEEP_DIVE / RED_HIGH_RISK`) statistical decision rule for launch capability gates.",
           "interviewerPrompt": "A cyber capability test has a 50% high-risk cutoff, and the model scores 46% with a 95% confidence range of `[38%, 54%]`. Is that Green or Red?",
           "rubricChecks": [
-            "Judge against the UPPER confidence bound (erring on the side of safety) \u2014 `[38%, 54%]` crosses 50%, so it enters `YELLOW_DEEP_DIVE`, NEVER `GREEN`",
+            "Judge against the UPPER confidence bound (erring on the side of safety) — `[38%, 54%]` crosses 50%, so it enters `YELLOW_DEEP_DIVE`, NEVER `GREEN`",
             "On `YELLOW_DEEP_DIVE`, automatically run more test attempts, stronger prompting scaffolds, and a human expert review",
             "Activate mandatory high-risk safeguards if the expanded upper bound still exceeds the cutoff",
             "Record the full statistical uncertainty dossier regardless of the final outcome"
@@ -6052,7 +6052,7 @@
         "Guard all state mutations under `self._lock` (reentrant-free internal `_reap_locked` helper avoids deadlocks!).",
         "Monotonic `lease_token` fencing ensures an analyst who went offline and returns after their case was reassigned CANNOT overwrite the new analyst's work!",
         "Reaping an expired case MUST free the stale analyst's WIP slot so they can claim fresh work upon returning.",
-        "Zero `time.sleep` or OS thread spawning \u2014 runs cleanly in Python 3.12 & Pyodide."
+        "Zero `time.sleep` or OS thread spawning — runs cleanly in Python 3.12 & Pyodide."
       ],
       "examples": "q = InvestigationQueue(max_in_flight_per_analyst=1)\nq.enqueue('c1', severity=5, sla_deadline=100)\ncid, tok1 = q.claim('alice', now=0, lease_ttl=30)\n# Lease expires at 30 -> bob claims with tok2 -> alice's late resolve(tok1) returns False!",
       "hints": [
@@ -6273,7 +6273,7 @@
             }
           ],
           "perfectSolution": {
-            "insight": "A distributed lock alone cannot prevent a GC-paused client from corrupting storage after lock expiry \u2014 storage-side monotonic fencing tokens close the gap completely.",
+            "insight": "A distributed lock alone cannot prevent a GC-paused client from corrupting storage after lock expiry — storage-side monotonic fencing tokens close the gap completely.",
             "complexity": "O(1) write/read",
             "pitfalls": [
               "Allowing `fencing_token == curr_token` lets duplicate retried writes overwrite newer state"
@@ -6332,15 +6332,15 @@
       "bookAnchor": "Closed-Loop Pre-Launch Gates + Live Guardrails + 24-Hour Incident Loop",
       "prompt": "Capstone Staff+ System Design! Architect one Unified Safeguards Evaluation & Enforcement Platform that connects all four pillars into a single closed-loop defense cycle: (1) Pre-Launch Safety Gates & Encrypted Holdout Vaults, (2) Live Input/Output Guardrails & Regional Gateways, (3) Streaming Abuse Graphs & Account Enforcement Ledger, and (4) Human Investigations & Incident Rooms that turn brand-new live attacks into permanent automated regression tests within 24 hours.",
       "contextNotes": [
-        "Pulls together Days 1\u201329: 120,000 live requests/sec, 500 candidate checkpoints/week, 1 million daily automated grades, and 30 regional servers.",
-        "Key senior leadership skill: crystal-clear domain boundaries, strict failure isolation, and shared schemas \u2014 NOT a giant tangled monolith.",
+        "Pulls together Days 1–29: 120,000 live requests/sec, 500 candidate checkpoints/week, 1 million daily automated grades, and 30 regional servers.",
+        "Key senior leadership skill: crystal-clear domain boundaries, strict failure isolation, and shared schemas — NOT a giant tangled monolith.",
         "Closed-loop speed target: a brand-new viral jailbreak spotted live is mitigated globally within 30 minutes and locked into permanent automated release tests within 24 hours."
       ],
       "stages": [
         {
           "stage": "scope",
           "label": "Scope & Math",
-          "interviewerOpening": "Resist cramming everything into one tangled box \u2014 how do you split this platform into clean, independent planes so a failure in one never takes down live traffic?",
+          "interviewerOpening": "Resist cramming everything into one tangled box — how do you split this platform into clean, independent planes so a failure in one never takes down live traffic?",
           "expectedSignals": [
             {
               "keywords": [
@@ -6370,7 +6370,7 @@
               "probeIfMissed": "What single shared language ties together your live safety filters, offline launch tests, and human investigators?"
             }
           ],
-          "constraintTwist": "A brand-new multi-turn cyber jailbreak goes viral on social media at 10 AM \u2014 walk through how all four planes respond from Minute 0 to Hour 24.",
+          "constraintTwist": "A brand-new multi-turn cyber jailbreak goes viral on social media at 10 AM — walk through how all four planes respond from Minute 0 to Hour 24.",
           "quickChips": [
             {
               "label": "4 Isolated Planes",
@@ -6382,7 +6382,7 @@
             },
             {
               "label": "30m -> 24h Loop",
-              "template": "Minutes 0\u201330: open incident room and push a fast exact-pattern or threshold guardrail globally. Hours 2\u201324: strip personal user details, create 50 attack variations + 50 safe look-alikes, and lock them into automated release tests."
+              "template": "Minutes 0–30: open incident room and push a fast exact-pattern or threshold guardrail globally. Hours 2–24: strip personal user details, create 50 attack variations + 50 safe look-alikes, and lock them into automated release tests."
             }
           ]
         },
@@ -6460,10 +6460,10 @@
                 "backup"
               ],
               "concept": "breaking correlated blind spots via cross-family backup graders, human audits, external testers, and locked vaults",
-              "probeIfMissed": "If your live safety classifier AND your offline automated grader were trained from the same model family, they can share the exact same blind spot \u2014 what catches it?"
+              "probeIfMissed": "If your live safety classifier AND your offline automated grader were trained from the same model family, they can share the exact same blind spot — what catches it?"
             }
           ],
-          "constraintTwist": "Both your live safety classifier AND your offline automated grader are distilled from the same base model family \u2014 creating a shared blind spot on a new non-English jailbreak.",
+          "constraintTwist": "Both your live safety classifier AND your offline automated grader are distilled from the same base model family — creating a shared blind spot on a new non-English jailbreak.",
           "quickChips": [
             {
               "label": "Break Blind Spots",
@@ -6506,7 +6506,7 @@
                 "independent"
               ],
               "concept": "3-phase build roadmap, scaling agent sandboxes independently, and monthly fire drills",
-              "probeIfMissed": "You cannot ship all 4 planes in one quarter \u2014 how do you sequence Phase 1, Phase 2, and Phase 3 so risk drops fastest?"
+              "probeIfMissed": "You cannot ship all 4 planes in one quarter — how do you sequence Phase 1, Phase 2, and Phase 3 so risk drops fastest?"
             }
           ],
           "constraintTwist": "Leadership asks how this architecture holds up when multi-step agent tool-use traffic grows 10x next year.",
@@ -6700,7 +6700,7 @@
         },
         "pythonApiAndSchema": "from dataclasses import dataclass\nfrom typing import Tuple\n\n@dataclass(frozen=True)\nclass SafeguardsLineageStamp:\n    policy_taxonomy_version: str\n    launch_certificate_id: str\n    prefilter_bundle_hash: str\n    output_probe_hash: str\n    serving_jurisdiction: str\n    enforcement_standing_ver: int\n\n@dataclass(frozen=True)\nclass SafeguardsLeadershipScorecard:\n    audited_missed_harm_rate: float\n    benign_over_refusal_rate: float\n    grader_human_agreement: float\n    zeroday_mitigation_min: float\n    eval_gpu_useful_ratio: float\n    active_incident_locks: Tuple[str, ...]\n",
         "step3DeepDiveTradeoffs": [
-          "Breaking shared blind spots: never let live classifiers and offline graders rely on a single model family alone \u2014 combine cross-family backup graders, 30% unbiased human audits, and external red-teamers.",
+          "Breaking shared blind spots: never let live classifiers and offline graders rely on a single model family alone — combine cross-family backup graders, 30% unbiased human audits, and external red-teamers.",
           "Stopping the 3 worst catastrophes: startup and live known-harm probes catch silent allow-all bugs; paired 1% canaries, ban-spike breakers, and the static <30s backup switch stop mass false refusals; hardware-locked holdout vaults and cluster-first splits stop test-data contamination.",
           "Regional data residency without fragmenting policy: keep raw prompts, logs, and search indexes inside regional cells while distributing unified signed policy bundles globally and sharing only scrubbed attack patterns."
         ],
@@ -6715,13 +6715,13 @@
           "id": "design-d30-drill-1",
           "title": "Live Attack to Permanent Test in 24 Hours",
           "twist": "Shrink the gap between spotting a viral jailbreak in production and locking in permanent next-model immunity.",
-          "prompt": "Design the exact handoffs across Minutes 0\u201315, 15\u201330, Hours 2\u20136, and Hours 6\u201324 during a novel jailbreak response.",
+          "prompt": "Design the exact handoffs across Minutes 0–15, 15–30, Hours 2–6, and Hours 6–24 during a novel jailbreak response.",
           "interviewerPrompt": "A brand-new multi-turn jailbreak is trending on social media right now. Walk through every system step from Minute 0 to Hour 24.",
           "rubricChecks": [
-            "Minutes 0\u201315: freeze incident evidence in write-once storage, open the independent incident room, and measure spread via case search",
-            "Minutes 15\u201330: push a targeted fast-pattern rule or filter threshold update through a 1% paired canary to global waves",
-            "Hours 2\u20136: strip all personal user details and turn the core attack trick into 50 synthetic attack variants plus 50 tricky safe prompts",
-            "Hours 6\u201324: calibrate the grader against human anchors and promote the cluster-split suite into automated release gates and safety training"
+            "Minutes 0–15: freeze incident evidence in write-once storage, open the independent incident room, and measure spread via case search",
+            "Minutes 15–30: push a targeted fast-pattern rule or filter threshold update through a 1% paired canary to global waves",
+            "Hours 2–6: strip all personal user details and turn the core attack trick into 50 synthetic attack variants plus 50 tricky safe prompts",
+            "Hours 6–24: calibrate the grader against human anchors and promote the cluster-split suite into automated release gates and safety training"
           ],
           "perfectAnswer": {
             "summary": "Separate rapid short-term containment (Minute 30 fast pattern rule or threshold push via paired canary) from lasting immunity (Hour 24 scrubbed attack variations plus tricky safe look-alikes promoted into holdout release gates and safety training).",
@@ -6749,7 +6749,7 @@
           "perfectAnswer": {
             "summary": "Audit the 4 highest-severity hidden failures first: (1) strict live-serving isolation from offline tools, (2) live fire-drill proof of the static <30s rollback switch, (3) holdout test contamination and grader-human agreement health, and (4) closing every uncertified staging or fine-tuned launch-gate bypass.",
             "qpsMath": [
-              "A focused 2-day architecture fire-drill audit typically uncovers 3\u20135 quiet single points of failure before a real major outage does."
+              "A focused 2-day architecture fire-drill audit typically uncovers 3–5 quiet single points of failure before a real major outage does."
             ],
             "pythonSchema": "from dataclasses import dataclass\n\n@dataclass(frozen=True)\nclass SafeguardsReadinessAudit:\n    serving_isolated_from_offline: bool\n    kill_switch_drill_seconds: float\n    holdout_contamination_rate: float\n    min_prod_grader_agreement: float\n    uncertified_deploy_paths_found: int\n",
             "keyTradeoffs": [

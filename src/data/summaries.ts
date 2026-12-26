@@ -7,8 +7,8 @@ export const DAY_SUMMARIES: DaySummary[] = [
     "theme": "Progressive Stores & Safety Pre-Filters",
     "codingTitle": "In-Memory KV Store: Basic CRUD & Prefix Scan",
     "codingDsLabel": "Hash Map (Nested Dict)",
-    "designTitle": "Model Access API Gateway & Safety Pre-Filter",
-    "bookAnchor": "Alex Xu Vol. 1 Ch. 4 (Rate Limiter & API Gateway)"
+    "designTitle": "Model Access Gateway & Safety Pre-Filter",
+    "bookAnchor": "Rate Limiting & Front-Door Gateway Patterns (Alex Xu Vol. 1 Ch. 4)"
   },
   {
     "day": 2,
@@ -16,8 +16,8 @@ export const DAY_SUMMARIES: DaySummary[] = [
     "theme": "Temporal State & Immutable Eval Storage",
     "codingTitle": "In-Memory DB: TTL, Historical Lookup & Backup",
     "codingDsLabel": "Versioned Hash Map",
-    "designTitle": "S3-Like Immutable Eval Dataset & Checkpoint Store",
-    "bookAnchor": "Alex Xu Vol. 2 Ch. 9 (S3-Like Object Storage)"
+    "designTitle": "Large Immutable File & Model Store",
+    "bookAnchor": "Large Immutable File Storage Patterns (Alex Xu Vol. 2 Ch. 9)"
   },
   {
     "day": 3,
@@ -25,8 +25,8 @@ export const DAY_SUMMARIES: DaySummary[] = [
     "theme": "Profiling Traces & Regression Alerting",
     "codingTitle": "Stack-Sample Profiler to Confirmed Trace Events",
     "codingDsLabel": "Call Stack Diff Engine",
-    "designTitle": "Metrics Monitoring & Safety Regression Alerting",
-    "bookAnchor": "Alex Xu Vol. 2 Ch. 5 (Metrics Monitoring & Alerting)"
+    "designTitle": "Safety Metrics Monitoring & Alerting",
+    "bookAnchor": "Metrics Monitoring & Alerting Systems (Alex Xu Vol. 2 Ch. 5)"
   },
   {
     "day": 4,
@@ -34,8 +34,8 @@ export const DAY_SUMMARIES: DaySummary[] = [
     "theme": "Durable Caches & Release-Gating Platforms",
     "codingTitle": "Persistent LRU Cache with TTL & Recovery Log",
     "codingDsLabel": "Doubly-Linked List + Hash Map",
-    "designTitle": "Safeguards Evaluation & Release-Gating Platform",
-    "bookAnchor": "Alex Xu Vol. 2 (Distributed Task Orchestrator) + RSP Gating"
+    "designTitle": "Safety Evaluation & Release-Gating Platform",
+    "bookAnchor": "Distributed Task Orchestrator & Safety Release Gates (Alex Xu Vol. 2)"
   },
   {
     "day": 5,
@@ -43,8 +43,8 @@ export const DAY_SUMMARIES: DaySummary[] = [
     "theme": "Multi-Tenant Storage & Moderation Queues",
     "codingTitle": "Cloud Storage: User Quotas & Content Dedup",
     "codingDsLabel": "Quota + Refcount Map",
-    "designTitle": "Distributed Message Queue for Moderation Events",
-    "bookAnchor": "Alex Xu Vol. 2 Ch. 4 (Distributed Message Queue)"
+    "designTitle": "Distributed Event Queue for Safety Moderation",
+    "bookAnchor": "Distributed Message Queue Design (Alex Xu Vol. 2 Ch. 4)"
   },
   {
     "day": 6,
@@ -52,8 +52,8 @@ export const DAY_SUMMARIES: DaySummary[] = [
     "theme": "Min-Heap Ledgers & Idempotent Enforcement",
     "codingTitle": "Banking Ledger: Scheduled & Pending Transfers",
     "codingDsLabel": "Min-Heap Event Queue",
-    "designTitle": "Idempotent Enforcement & Moderation Ledger",
-    "bookAnchor": "Alex Xu Vol. 2 Ch. 11-12 (Payment System & Digital Wallet)"
+    "designTitle": "Repeat-Proof Enforcement & Moderation Ledger",
+    "bookAnchor": "Payment Ledger & Wallet Consistency Patterns (Alex Xu Vol. 2 Ch. 11-12)"
   },
   {
     "day": 7,
@@ -61,8 +61,8 @@ export const DAY_SUMMARIES: DaySummary[] = [
     "theme": "Concurrent Crawlers & Safety Data Pipelines",
     "codingTitle": "Concurrent Same-Hostname Web Crawler",
     "codingDsLabel": "Bounded Worker Queue + Lock",
-    "designTitle": "Scalable Web Crawler for Safety & Training Data",
-    "bookAnchor": "Alex Xu Vol. 1 Ch. 9 (Design a Web Crawler)"
+    "designTitle": "Polite Web Crawler for Safety & Training Data",
+    "bookAnchor": "Large-Scale Web Crawler Architecture (Alex Xu Vol. 1 Ch. 9)"
   },
   {
     "day": 8,
@@ -70,8 +70,8 @@ export const DAY_SUMMARIES: DaySummary[] = [
     "theme": "Rate Limiting & Real-Time Abuse Streams",
     "codingTitle": "Token Bucket & Sliding-Window Quota Limiter",
     "codingDsLabel": "Sliding Window Deque + Token Bucket",
-    "designTitle": "Real-Time Abuse & Misuse Stream Aggregation",
-    "bookAnchor": "Alex Xu Vol. 2 Ch. 6 (Ad Click Event Aggregation)"
+    "designTitle": "Real-Time Abuse & Misuse Event Counting",
+    "bookAnchor": "Alex Xu Vol. 2 Ch. 6 (Real-Time Event Counting)"
   },
   {
     "day": 9,
@@ -80,7 +80,7 @@ export const DAY_SUMMARIES: DaySummary[] = [
     "codingTitle": "Worker Time-Tracking & Double-Paid Intervals",
     "codingDsLabel": "Sweep-Line Interval Array",
     "designTitle": "Real-Time Threat & Emerging Abuse Leaderboard",
-    "bookAnchor": "Alex Xu Vol. 2 Ch. 10 (Real-Time Gaming Leaderboard)"
+    "bookAnchor": "Alex Xu Vol. 2 Ch. 10 (Real-Time Leaderboard)"
   },
   {
     "day": 10,
@@ -88,8 +88,8 @@ export const DAY_SUMMARIES: DaySummary[] = [
     "theme": "BPE Tokenizers & High-Throughput Inference Serving",
     "codingTitle": "Byte-Pair Encoding (BPE) Tokenizer & Debugging",
     "codingDsLabel": "Token Doubly-Linked List + Pair Map",
-    "designTitle": "Large-Model Inference Serving & Continuous Batching",
-    "bookAnchor": "vLLM PagedAttention + Continuous Batching + Prefill/Decode Split"
+    "designTitle": "Large AI Model Serving & Live Continuous Batching",
+    "bookAnchor": "Memory-Block Paging + Continuous Batching + Split Prompt/Generation Pools"
   },
   {
     "day": 11,
@@ -98,7 +98,7 @@ export const DAY_SUMMARIES: DaySummary[] = [
     "codingTitle": "Trie-Based Policy Rule & Injection Matcher",
     "codingDsLabel": "Policy Prefix & Keyword Trie",
     "designTitle": "Multi-Turn Prompt Injection Defense-in-Depth",
-    "bookAnchor": "Instruction Hierarchy + Spotlighting + Tool Capability Sandboxing"
+    "bookAnchor": "Instruction Boundaries + Untrusted Data Tagging + Tool Permission Sandboxing"
   },
   {
     "day": 12,
@@ -107,7 +107,7 @@ export const DAY_SUMMARIES: DaySummary[] = [
     "codingTitle": "Streaming Top-K Anomalous Traffic Detector",
     "codingDsLabel": "Size-K Min-Heap + Dual Windows",
     "designTitle": "Distributed Search & Case Index for Abuse Investigations",
-    "bookAnchor": "Elasticsearch / Inverted Index + Hybrid Vector Search"
+    "bookAnchor": "Keyword Search Index + Meaning-Based Similarity Search"
   },
   {
     "day": 13,
@@ -115,8 +115,8 @@ export const DAY_SUMMARIES: DaySummary[] = [
     "theme": "Probabilistic Bitsets & Geo-Compliance Routing",
     "codingTitle": "Bitset & Bloom Filter for 10B URL Dedup",
     "codingDsLabel": "Compact Bitset & Bloom Filter",
-    "designTitle": "Geo-Fenced Regional Policy Compliance Router",
-    "bookAnchor": "Alex Xu Vol. 2 Ch. 1 (Proximity / Geo-Routing) + Data Residency"
+    "designTitle": "Regional Data-Residency & Policy Compliance Router",
+    "bookAnchor": "Alex Xu Vol. 2 Ch. 1 (Regional Routing) + Data Residency"
   },
   {
     "day": 14,
@@ -125,7 +125,7 @@ export const DAY_SUMMARIES: DaySummary[] = [
     "codingTitle": "Bootloader Instruction Simulator & Repair",
     "codingDsLabel": "Instruction CFG & Cycle Detector",
     "designTitle": "Real-Time Collaborative Safety Incident Room",
-    "bookAnchor": "WebSockets + CRDT/OT Sync + Chain-of-Custody Audit"
+    "bookAnchor": "Live Sockets + Conflict-Free Shared Notes + Tamper-Proof Evidence Log"
   },
   {
     "day": 15,
@@ -133,8 +133,8 @@ export const DAY_SUMMARIES: DaySummary[] = [
     "theme": "Multi-Turn Safety Evals & Policy Authoring",
     "codingTitle": "Multi-Turn Safety Eval Runner & Precision/Recall",
     "codingDsLabel": "Confusion Matrix & Metric Grid",
-    "designTitle": "Prompt Playground & Policy-Expert Eval Authoring",
-    "bookAnchor": "Interactive Eval Workbench + Git-Backed Promotion Pipeline"
+    "designTitle": "Prompt Playground & Policy-Expert Test Authoring",
+    "bookAnchor": "Interactive Test Workbench + Version-Controlled Promotion Pipeline"
   },
   {
     "day": 16,
@@ -142,8 +142,8 @@ export const DAY_SUMMARIES: DaySummary[] = [
     "theme": "LLM-as-a-Judge Calibration & Human-in-the-Loop",
     "codingTitle": "LLM-as-a-Judge Calibration & Cohen's Kappa",
     "codingDsLabel": "Inter-Rater Agreement Matrix",
-    "designTitle": "Automated LLM Grader & Human-in-the-Loop Pipeline",
-    "bookAnchor": "Calibrated LLM-as-a-Judge + Active Learning HITL Queue"
+    "designTitle": "Automated Model Grader & Human Review Pipeline",
+    "bookAnchor": "Calibrated Automated Grader Cascade + Active Human Review Queue"
   },
   {
     "day": 17,
@@ -151,26 +151,26 @@ export const DAY_SUMMARIES: DaySummary[] = [
     "theme": "Agentic Trajectory Scoring & Misuse Eval Harnesses",
     "codingTitle": "Agentic Trajectory Replay & Tool DAG Scorer",
     "codingDsLabel": "Tool-Call Execution DAG",
-    "designTitle": "Agentic Misuse Investigation Eval Harness",
-    "bookAnchor": "Sandboxed Agent Eval Harness + Deterministic World State + Milestone Grading"
+    "designTitle": "Autonomous Agent Misuse Safety Test Harness",
+    "bookAnchor": "Air-Gapped Agent Test Harness + Clean World Reset + Milestone Grading"
   },
   {
     "day": 18,
     "week": 3,
-    "theme": "Tool Policy Sandboxes & RL Environment Farms",
+    "theme": "Tool Policy Sandboxes & Safety Sandbox Farms",
     "codingTitle": "Tool-Call Policy Sandbox & Argument Validator",
     "codingDsLabel": "Policy Capability & Path Tree",
-    "designTitle": "RL Safety Environment Orchestrator & Sandbox Farm",
-    "bookAnchor": "10k-Scale MicroVM Sandbox Farm + Warm Snapshot Pools"
+    "designTitle": "Reinforcement Learning Safety Sandbox Farm",
+    "bookAnchor": "10,000-Scale Mini-VM Sandbox Farm + Pre-Warmed Snapshot Pools"
   },
   {
     "day": 19,
     "week": 3,
-    "theme": "MinHash LSH Dedup & Synthetic Red-Team Pipelines",
+    "theme": "Near-Duplicate Filtering & Synthetic Red-Team Pipelines",
     "codingTitle": "Near-Duplicate Red-Team Filter (MinHash)",
     "codingDsLabel": "MinHash Signature + LSH Bands",
     "designTitle": "Synthetic Red-Team & Real-Harm Dataset Pipeline",
-    "bookAnchor": "Automated Adversarial Generation + LSH Diversity + Zero-Contamination Vault"
+    "bookAnchor": "Diversity-Seeking Attack Generation + Similarity Clustering + Zero-Leak Holdout Vault"
   },
   {
     "day": 20,
@@ -179,7 +179,7 @@ export const DAY_SUMMARIES: DaySummary[] = [
     "codingTitle": "Bootstrap Confidence Intervals & Regression Gate",
     "codingDsLabel": "Paired Bootstrap Sample Matrix",
     "designTitle": "Safety Intervention A/B & Refusal-Rate Platform",
-    "bookAnchor": "Controlled Online A/B Testing + Guardrail Metrics + SRM"
+    "bookAnchor": "Controlled Live A/B Testing + Safety Guardrails + Split-Ratio Checks"
   },
   {
     "day": 21,
@@ -187,8 +187,8 @@ export const DAY_SUMMARIES: DaySummary[] = [
     "theme": "Trajectory DP Alignment & Long-Context Benchmarks",
     "codingTitle": "Dynamic Programming: Trajectory Edit Alignment",
     "codingDsLabel": "2D Edit-Distance Alignment Table",
-    "designTitle": "Long-Context & Multi-Turn Benchmark Runner",
-    "bookAnchor": "Checkpointed Multi-Turn State Machine + Prefix-Cached Long-Context Harness"
+    "designTitle": "Long-Context & Multi-Turn Safety Benchmark Runner",
+    "bookAnchor": "Turn-Checkpointed Dialogue Runner + Shared-Prefix Long-Context Harness"
   },
   {
     "day": 22,
@@ -196,8 +196,8 @@ export const DAY_SUMMARIES: DaySummary[] = [
     "theme": "Coordinated Abuse Graphs & Influence-Op Detection",
     "codingTitle": "Coordinated Bad-Actor Graph Cluster Detection",
     "codingDsLabel": "Disjoint-Set / Graph Clusterer",
-    "designTitle": "Cross-Account Influence-Operation Graph Detector",
-    "bookAnchor": "Distributed Bipartite Entity Graph + Sybil Ring Detection"
+    "designTitle": "Coordinated Fake-Account & Influence Ring Detector",
+    "bookAnchor": "Two-Sided Account Connection Map & Fake-Account Ring Detection"
   },
   {
     "day": 23,
@@ -205,17 +205,17 @@ export const DAY_SUMMARIES: DaySummary[] = [
     "theme": "External Merge Joins & Feature Store Replay",
     "codingTitle": "External Merge Sort & Join for 20GB Eval Logs",
     "codingDsLabel": "K-Way Min-Heap Merge Buffer",
-    "designTitle": "Distributed Feature Store & Historical Traffic Replay",
-    "bookAnchor": "Dual Online/Offline Feature Store + Point-in-Time ASOF Joins"
+    "designTitle": "Live Safety Feature Store & Historical Traffic Replay",
+    "bookAnchor": "Split Live/Archive Signal Store + Point-in-Time Historical Lookup"
   },
   {
     "day": 24,
     "week": 4,
-    "theme": "Backpressure Schedulers & Preemptible Compute",
+    "theme": "Backpressure Schedulers & Interruptible GPUs",
     "codingTitle": "Async Batch Eval Scheduler with Backpressure",
     "codingDsLabel": "Priority Queue + Backpressure Gate",
-    "designTitle": "Batch Eval Scheduler on Preemptible Compute",
-    "bookAnchor": "Spot/Preemptible GPU Scheduler + Work-Stealing + Priority Preemption"
+    "designTitle": "Batch Evaluation Scheduler on Interruptible GPUs",
+    "bookAnchor": "Interruptible GPU Scheduler + Priority Preemption + Fair Sharing"
   },
   {
     "day": 25,
@@ -223,8 +223,8 @@ export const DAY_SUMMARIES: DaySummary[] = [
     "theme": "Monotonic Binary Search & Streaming Output Guardrails",
     "codingTitle": "Binary Search on Classifier Recall/FPR Cutoff",
     "codingDsLabel": "Monotonic Threshold Binary Search",
-    "designTitle": "Low-Latency Streaming Token Output Guardrail",
-    "bookAnchor": "Inline SSE Token Holdback + Incremental KV Output Classifier"
+    "designTitle": "Low-Latency Live Output Safety Guardrail",
+    "bookAnchor": "Token Holdback Buffer + Incremental Safety Checker"
   },
   {
     "day": 26,
@@ -233,7 +233,7 @@ export const DAY_SUMMARIES: DaySummary[] = [
     "codingTitle": "Adversarial Prompt Mutator & Saturation Check",
     "codingDsLabel": "Mutation Expansion Search Tree",
     "designTitle": "Global Canary Rollout & Safety Classifier Kill-Switch",
-    "bookAnchor": "Progressive Regional Canaries + Control-Plane-Independent Kill-Switch"
+    "bookAnchor": "Staged Regional Rollouts + Independent Emergency Kill-Switch"
   },
   {
     "day": 27,
@@ -241,8 +241,8 @@ export const DAY_SUMMARIES: DaySummary[] = [
     "theme": "A* / Dijkstra Shortest Paths & Geospatial Routing",
     "codingTitle": "Multi-Hop Investigation Shortest Path (A*/BFS)",
     "codingDsLabel": "Weighted Investigation Graph (A*/Dijkstra)",
-    "designTitle": "Hierarchical Geospatial Routing (Google Maps Pattern)",
-    "bookAnchor": "Alex Xu Vol. 2 Ch. 3 (Google Maps \u2014 Routing Tiles & Live ETA)"
+    "designTitle": "Planet-Scale Road Routing & Live Traffic Navigation",
+    "bookAnchor": "Hierarchical Map Routing Tiles & Live Arrival-Time Updates"
   },
   {
     "day": 28,
@@ -250,17 +250,17 @@ export const DAY_SUMMARIES: DaySummary[] = [
     "theme": "Property-Based Grader Fuzzing & Encrypted Harm Vaults",
     "codingTitle": "Property-Based Boundary Suite for Safety Graders",
     "codingDsLabel": "Invariant Check Bitmask Vector",
-    "designTitle": "Encrypted High-Risk Harm-Dataset Governance Vault",
-    "bookAnchor": "Zero-Trust Envelope KMS + Confidential Compute Enclaves + Merkle Audit"
+    "designTitle": "Encrypted High-Risk Safety Dataset Vault",
+    "bookAnchor": "Two-Layer Key Encryption + Hardware-Isolated Enclaves + Chained Audit Log"
   },
   {
     "day": 29,
     "week": 4,
-    "theme": "Mock OA Capstone & RSP Launch Gate",
+    "theme": "Mock Capstone & Safety Launch Gate",
     "codingTitle": "Mock OA: 4-Level Progressive Eval Registry",
     "codingDsLabel": "Progressive 4-Level Registry Store",
-    "designTitle": "Responsible Scaling Policy (RSP) Launch Gate",
-    "bookAnchor": "End-to-End ASL Capability & Safeguards Release Gate"
+    "designTitle": "Frontier Model Safety Launch Gate",
+    "bookAnchor": "Capability-to-Safeguard Launch Gate & Signed Deploy Certificates"
   },
   {
     "day": 30,
@@ -268,7 +268,7 @@ export const DAY_SUMMARIES: DaySummary[] = [
     "theme": "Mock Onsite Capstone & Unified Safeguards Platform",
     "codingTitle": "Mock Onsite: Concurrent Investigation Queue",
     "codingDsLabel": "Priority Work Queue + Lease Locks",
-    "designTitle": "Unified Safeguards Evals & Enforcement Platform",
-    "bookAnchor": "Closed-Loop Pre-Deployment RSP + Real-Time Guardrails + Incident Feedback"
+    "designTitle": "Unified Safeguards Evaluation & Enforcement Platform",
+    "bookAnchor": "Closed-Loop Pre-Launch Gates + Live Guardrails + 24-Hour Incident Loop"
   }
 ];

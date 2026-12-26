@@ -1,4 +1,4 @@
-const CACHE_NAME = 'interview-coach-pwa-v7';
+const CACHE_NAME = 'interview-coach-pwa-v8';
 const PYODIDE_CACHE = 'interview-coach-pyodide-v1';
 const PRECACHE_URLS = [
   './',

@@ -298,14 +298,20 @@ describe('DataStructureTraceView', () => {
     );
 
     expect(screen.getByTestId('architecture-diagram')).toBeInTheDocument();
-    expect(screen.getByText('API Gateway')).toBeInTheDocument();
-    expect(screen.getByText('Eval Router')).toBeInTheDocument();
-    expect(screen.getByText('Kafka Queue')).toBeInTheDocument();
-    expect(screen.getByText('Postgres')).toBeInTheDocument();
+    expect(screen.getByTestId('arch-flow-legend')).toBeInTheDocument();
+    expect(screen.getAllByText('API Gateway').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('Eval Router').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('Kafka Queue').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('Postgres').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('gRPC')).toBeInTheDocument();
     expect(container.querySelector('[data-tier="edge"]')).toBeInTheDocument();
     expect(container.querySelector('[data-tier="core"]')).toBeInTheDocument();
     expect(container.querySelector('[data-tier="async"]')).toBeInTheDocument();
     expect(container.querySelector('[data-tier="store"]')).toBeInTheDocument();
+    // Zero ellipsis truncation inside SVG text nodes
+    const svgTexts = Array.from(container.querySelectorAll('svg text')).map(
+      (el) => el.textContent ?? '',
+    );
+    expect(svgTexts.some((t) => t.includes('…'))).toBe(false);
   });
 });

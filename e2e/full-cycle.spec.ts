@@ -527,6 +527,49 @@ test.describe('Full-Cycle E2E Interview Walkthrough', () => {
     const step2Nodes = await progArch.locator('[data-arch-node]').count();
     expect(step2Nodes).toBeGreaterThan(step1Nodes);
 
+    // Step to final full layer and verify ZERO truncated SVG text, readable font scale, and ZERO badge-box collisions
+    const nextLayerBtn = page.getByRole('button', { name: 'Next architecture layer' });
+    while (await nextLayerBtn.isEnabled()) {
+      await nextLayerBtn.click();
+    }
+    const diagSvg = progArch.getByTestId('architecture-diagram').locator('svg').first();
+    const diagAudit = await diagSvg.evaluate((svg) => {
+      const texts = Array.from(svg.querySelectorAll('text')).map((t) => t.textContent ?? '');
+      const truncated = texts.filter((t) => t.includes('…'));
+      const nodeRects = Array.from(svg.querySelectorAll('[data-arch-node] > rect')).map((r) =>
+        r.getBoundingClientRect(),
+      );
+      const badgeRects = Array.from(svg.querySelectorAll('[data-arch-edge-badge]')).map((g) =>
+        g.getBoundingClientRect(),
+      );
+      let collisions = 0;
+      for (const b of badgeRects) {
+        for (const n of nodeRects) {
+          const overlaps = !(
+            b.right <= n.left + 1 ||
+            n.right <= b.left + 1 ||
+            b.bottom <= n.top + 1 ||
+            n.bottom <= b.top + 1
+          );
+          if (overlaps) collisions += 1;
+        }
+      }
+      const vb = svg.viewBox.baseVal;
+      const svgRect = svg.getBoundingClientRect();
+      const scale = vb && vb.width > 0 ? svgRect.width / vb.width : 1;
+      const nodeFontSizes = Array.from(svg.querySelectorAll('[data-arch-node] text')).map((t) => {
+        const fs = parseFloat(t.getAttribute('font-size') || '12');
+        return fs * scale;
+      });
+      const minRenderedFontPx = nodeFontSizes.length ? Math.min(...nodeFontSizes) : 0;
+      return { truncated, collisions, minRenderedFontPx, nodeCount: nodeRects.length, badgeCount: badgeRects.length };
+    });
+    expect(diagAudit.nodeCount).toBeGreaterThanOrEqual(4);
+    expect(diagAudit.truncated, `Truncated SVG labels: ${diagAudit.truncated.join(', ')}`).toEqual([]);
+    expect(diagAudit.collisions, 'Edge step badges must never collide with node boxes').toBe(0);
+    expect(diagAudit.minRenderedFontPx).toBeGreaterThanOrEqual(8.5);
+    await expect(progArch.getByTestId('arch-flow-legend')).toBeVisible();
+
     const diffCard = page.getByTestId('whiteboard-diff-card');
     await expect(diffCard).toBeVisible();
     await expect(page.getByTestId('candidate-final-whiteboard')).toBeVisible();
