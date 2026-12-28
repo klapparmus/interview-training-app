@@ -412,6 +412,11 @@ a:focus-visible,
   scrollbar-width: thin;
 }
 
+.scroll-strip > .btn {
+  max-width: none;
+  flex-shrink: 0;
+}
+
 /* Dashboard grids */
 .today-grid {
   display: grid;
@@ -483,6 +488,10 @@ a:focus-visible,
   flex-direction: column;
   gap: 14px;
   min-width: 0;
+}
+
+.sprint-prompt-pane > * {
+  flex-shrink: 0;
 }
 
 .sprint-code-pane {

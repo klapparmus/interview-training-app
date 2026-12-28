@@ -77,6 +77,29 @@ export function buildDesignQuickQuestions(_problem: SystemDesignProblem): string
   ];
 }
 
+const CODING_SPOILER_RE =
+  /\b(solution|model answer|perfect (answer|solution)|optimal (approach|algorithm|solution|way)|best (approach|algorithm|data structure)|write (the )?(python )?(code|solution|function|class)|give me (the )?(answer|solution|code)|show (me )?(the )?(answer|solution|code|approach)|solve (this|it)|how (do i|should i|to) (solve|implement|code|build)|what (algorithm|data structure|approach)|which (algorithm|data structure|approach)|pseudocode|implement (this|it) for me)\b/i;
+
+const DESIGN_SPOILER_RE =
+  /\b(distractors?|traps?|reference (architecture|diagram|design|answer|solution)|model (answer|architecture|design)|perfect (answer|architecture|design)|whiteboard (blocks?|boxes?|components?|options?|pieces?|answers?)|wrong (blocks?|boxes?|options?|components?|choices?|picks?)|right (blocks?|boxes?|options?|components?|choices?|picks?)|which (blocks?|boxes?|components?|options?|pieces?) (are|should|to|do i)|what (blocks?|boxes?|components?|options?|pieces?) should i|should i (pick|choose|skip|avoid|remove|leave out|include)|tell me (the )?(design|architecture|diagram|answer|solution)|give me (the )?(answer|solution|architecture|diagram)|show (me )?(the )?(answer|solution|architecture|diagram)|what is the (answer|solution|architecture|diagram|design)|how (do i|should i|to) design (this|it))\b/i;
+
+function normalizeForLeakCheck(text: string): string {
+  return text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+function mentionsReferenceNode(
+  text: string,
+  problem: SystemDesignProblem,
+): boolean {
+  const normText = normalizeForLeakCheck(text);
+  if (!normText) return false;
+  const refNodes = problem.perfectAnswer.architecture.nodes ?? [];
+  return refNodes.some((node) => {
+    const normLabel = normalizeForLeakCheck(node.label);
+    return normLabel.length >= 5 && normText.includes(normLabel);
+  });
+}
+
 export function answerCodingClarificationOffline(
   problem: CodingProblem,
   rawQuestion: string,
@@ -87,11 +110,7 @@ export function answerCodingClarificationOffline(
   }
 
   // Strict spoiler guard — never reveal algorithm, data structure trick, or code solution
-  if (
-    /\b(give me the (answer|solution|code)|write the (code|solution)|solve (this|it)|show (me )?(the )?(solution|answer|code)|what (algorithm|data structure) should i use|which data structure)\b/i.test(
-      question,
-    )
-  ) {
+  if (CODING_SPOILER_RE.test(question)) {
     return 'I can clarify inputs, constraints, and edge cases, while keeping the algorithm choice up to you. If you want a nudge while coding, open the Hints panel.';
   }
 
@@ -214,21 +233,24 @@ export function answerDesignClarificationOffline(
     return 'Ask about traffic size, speed targets, failure rules, privacy, or multi-region needs.';
   }
 
-  // Strict spoiler guard — never reveal reference architecture or component list
-  if (
-    /\b(give me the (answer|solution|architecture|diagram)|what should i (pick|choose|draw)|which (components|blocks|boxes) should i|show (me )?(the )?(solution|answer|architecture))\b/i.test(
-      question,
-    )
-  ) {
+  // Strict spoiler guard — never reveal reference architecture, component list, or distractor answers
+  if (DESIGN_SPOILER_RE.test(question)) {
     return 'I can clarify requirements, traffic, speed targets, and failure rules, while keeping the component choices up to you. Pick your best blocks on the whiteboard and tap Check My Choices to review them together.';
   }
 
   const lower = question.toLowerCase();
   const qWords = new Set(extractWords(question));
-  const notes = problem.contextNotes ?? [];
-  const scopeMath = problem.perfectAnswer.step1ScopeAndMath ?? [];
-  const promptSentences = splitSentences(problem.prompt);
-  const candidates = [...notes, ...scopeMath, ...promptSentences];
+  // Filter out any candidate lines that mention exact hidden whiteboard reference component names
+  const safeNotes = (problem.contextNotes ?? []).filter(
+    (line) => !mentionsReferenceNode(line, problem),
+  );
+  const safeScopeMath = (problem.perfectAnswer.step1ScopeAndMath ?? []).filter(
+    (line) => !mentionsReferenceNode(line, problem),
+  );
+  const safePromptSentences = splitSentences(problem.prompt).filter(
+    (line) => !mentionsReferenceNode(line, problem),
+  );
+  const candidates = [...safeNotes, ...safeScopeMath, ...safePromptSentences];
 
   // Topic-targeted matching first
   const topicMatchers: Array<{ re: RegExp; factRe: RegExp; fallback: string }> = [
@@ -284,7 +306,7 @@ export function answerDesignClarificationOffline(
     }
   }
 
-  // General semantic overlap across requirements notes & Step 1 math
+  // General semantic overlap across non-leaking requirements notes & Step 1 math
   const ranked = candidates
     .map((text) => ({ text, score: scoreOverlap(qWords, text) }))
     .filter((item) => item.score >= 2)
@@ -302,8 +324,8 @@ export function answerDesignClarificationOffline(
     return uniqueTop.join(' ');
   }
 
-  if (notes.length > 0) {
-    return `Good clarifying question. Here are the main constraints to design around: ${notes.slice(0, 2).join(' ')} For anything not fixed there, state a clear assumption and explain the trade-off.`;
+  if (safeNotes.length > 0) {
+    return `Good clarifying question. Here are the main constraints to design around: ${safeNotes.slice(0, 2).join(' ')} For anything not fixed there, state a clear assumption and explain the trade-off.`;
   }
   return 'Good clarifying question. State a reasonable assumption for that requirement, keep it consistent across your diagram, and call out any trade-off it introduces.';
 }
@@ -315,7 +337,7 @@ export async function askCodingClarification(
 ): Promise<ClarificationAnswerResult> {
   const offline = answerCodingClarificationOffline(problem, question);
   const apiKey = settings.geminiApiKey.trim();
-  if (!apiKey) {
+  if (!apiKey || CODING_SPOILER_RE.test(question.trim())) {
     return { answer: offline, source: 'curated' };
   }
 
@@ -357,18 +379,24 @@ export async function askDesignClarification(
 ): Promise<ClarificationAnswerResult> {
   const offline = answerDesignClarificationOffline(problem, question);
   const apiKey = settings.geminiApiKey.trim();
-  if (!apiKey) {
+  if (!apiKey || DESIGN_SPOILER_RE.test(question.trim())) {
     return { answer: offline, source: 'curated' };
   }
 
   try {
+    const safeNotes = (problem.contextNotes ?? []).filter(
+      (line) => !mentionsReferenceNode(line, problem),
+    );
+    const safeScopeMath = (problem.perfectAnswer.step1ScopeAndMath ?? []).filter(
+      (line) => !mentionsReferenceNode(line, problem),
+    );
     const systemInstruction =
       'You are a senior interviewer answering a candidate’s clarifying question during a system design interview. Reply in 2–4 short, direct sentences using ONLY the problem scope, traffic/speed/safety rules, and practical interview assumptions. Focus on what the system needs to do and why — NEVER reveal the reference architecture diagram or list of components to pick.';
     const userPrompt = [
       `Problem: ${problem.title}`,
       `Prompt: ${problem.prompt}`,
-      `Requirements & Constraints:\n${(problem.contextNotes ?? []).join('\n')}`,
-      `Sizing & Rules:\n${(problem.perfectAnswer.step1ScopeAndMath ?? []).join('\n')}`,
+      `Requirements & Constraints:\n${safeNotes.join('\n')}`,
+      `Sizing & Rules:\n${safeScopeMath.join('\n')}`,
       `Candidate Question: ${question}`,
     ].join('\n\n');
 
@@ -378,7 +406,11 @@ export async function askDesignClarification(
       systemInstruction,
       userPrompt,
     );
-    return { answer: res.text.trim() || offline, source: 'gemini' };
+    const text = res.text.trim();
+    if (!text || mentionsReferenceNode(text, problem)) {
+      return { answer: offline, source: 'curated' };
+    }
+    return { answer: text, source: 'gemini' };
   } catch {
     return { answer: offline, source: 'curated' };
   }

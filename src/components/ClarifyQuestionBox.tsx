@@ -88,7 +88,14 @@ export const ClarifyQuestionBox: React.FC<ClarifyQuestionBoxProps> = ({
       )}
 
       {quickQuestions.length > 0 && (
-        <div className="scroll-strip" style={{ padding: '2px 0' }}>
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: 8,
+            width: '100%',
+          }}
+        >
           {quickQuestions.map((q, idx) => (
             <button
               key={idx}
@@ -99,11 +106,17 @@ export const ClarifyQuestionBox: React.FC<ClarifyQuestionBoxProps> = ({
               onClick={() => void submitQuestion(q)}
               style={{
                 minHeight: 44,
-                padding: '6px 12px',
+                height: 'auto',
+                maxWidth: '100%',
+                padding: '8px 12px',
                 fontSize: 12.5,
-                borderRadius: 999,
-                flexShrink: 0,
+                lineHeight: 1.35,
+                borderRadius: 12,
                 fontWeight: 600,
+                whiteSpace: 'normal',
+                textAlign: 'left',
+                justifyContent: 'flex-start',
+                wordBreak: 'break-word',
               }}
             >
               {q}

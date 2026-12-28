@@ -185,6 +185,28 @@ test.describe('Full-Cycle E2E Interview Walkthrough', () => {
     );
 
     // Ask a clarifying question on the coding problem before starting timer (spoiler-free!)
+    // Regression #22: quick-clarify pills must fit inside their button boxes with zero clipping or overlap
+    const codingPills = page.locator('button[data-testid^="coding-question-quick-clarify-"]');
+    const pillBoxes: Array<{ x: number; y: number; width: number; height: number }> = [];
+    for (let i = 0; i < (await codingPills.count()); i += 1) {
+      const pill = codingPills.nth(i);
+      const okFit = await pill.evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
+      expect(okFit, `Coding quick-clarify pill ${i} text must not overflow its box`).toBe(true);
+      const b = await pill.boundingBox();
+      expect(b).not.toBeNull();
+      expect(b!.height).toBeGreaterThanOrEqual(44);
+      for (const prev of pillBoxes) {
+        const overlaps = !(
+          b!.x + b!.width <= prev.x + 1 ||
+          prev.x + prev.width <= b!.x + 1 ||
+          b!.y + b!.height <= prev.y + 1 ||
+          prev.y + prev.height <= b!.y + 1
+        );
+        expect(overlaps, `Coding quick-clarify pills must not collide`).toBe(false);
+      }
+      pillBoxes.push(b!);
+    }
+
     await page
       .getByTestId('coding-question-clarify-input')
       .fill('What input size and speed limits should I target?');
@@ -203,6 +225,22 @@ test.describe('Full-Cycle E2E Interview Walkthrough', () => {
     const timerDisplay = page.getByTestId('timer-display');
     await expect(timerDisplay).toBeVisible();
     await expect(timerDisplay).toHaveText(/^(30:00|29:[45]\d)$/);
+
+    // Regression #21: Hints button in Sprint Prompt pane must NEVER be crushed to 2px height & must open cleanly
+    if (isMobileProject) {
+      await page.getByTestId('sprint-tab-prompt').click();
+    }
+    const hintsBtn = page.getByRole('button', { name: /Need a Nudge\?/i });
+    await hintsBtn.scrollIntoViewIfNeeded();
+    await expect(hintsBtn).toBeVisible();
+    const hintsBox = await hintsBtn.boundingBox();
+    expect(hintsBox).not.toBeNull();
+    expect(hintsBox!.height, 'Hints button must not be crushed in flex column (#21)').toBeGreaterThanOrEqual(44);
+    await hintsBtn.click();
+    await expect(page.getByText('Hint 1:')).toBeVisible();
+    if (isMobileProject) {
+      await page.getByTestId('sprint-tab-code').click();
+    }
 
     const editor = page.getByTestId('python-editor');
     const toolbar = page.getByTestId('quick-key-toolbar');

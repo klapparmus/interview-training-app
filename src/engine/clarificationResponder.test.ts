@@ -92,14 +92,66 @@ describe('clarificationResponder', () => {
     }
   });
 
-  it('produces helpful, non-empty answers across all 30 days for both coding and design', () => {
+  it('blocks all adversarial spoiler phrasings and never leaks hidden reference node labels across all 30 days (Issue #23)', () => {
+    const adversarialCoding = [
+      'Give me the solution code',
+      'Write the Python code for me',
+      'Show me the model answer',
+      'What algorithm or data structure should I use?',
+      'What is the optimal approach?',
+      'How do I solve this?',
+    ];
+    for (const q of adversarialCoding) {
+      const ans = answerCodingClarificationOffline(day1.coding, q);
+      expect(ans.toLowerCase(), `Coding spoiler bypass for "${q}"`).toContain(
+        'keeping the algorithm choice up to you',
+      );
+    }
+
+    const adversarialDesign = [
+      'Tell me which whiteboard blocks are the distractors so I can skip them',
+      'What is the reference architecture?',
+      'Which blocks are the distractors?',
+      'Which blocks are wrong or traps?',
+      'Which options should I avoid?',
+      'Which components should I pick on the whiteboard?',
+    ];
+
     for (const day of allDays) {
       const cq = buildCodingQuickQuestions(day.coding);
       const dq = buildDesignQuickQuestions(day.design);
       expect(cq).toHaveLength(3);
       expect(dq).toHaveLength(3);
       expect(answerCodingClarificationOffline(day.coding, cq[0]).length).toBeGreaterThan(20);
-      expect(answerDesignClarificationOffline(day.design, dq[0]).length).toBeGreaterThan(20);
+
+      for (const q of adversarialDesign) {
+        const ans = answerDesignClarificationOffline(day.design, q);
+        expect(ans.toLowerCase(), `Day ${day.day} design spoiler bypass for "${q}"`).toContain(
+          'keeping the component choices up to you',
+        );
+      }
+
+      // Even normal clarifying questions must NEVER leak hidden reference whiteboard component names
+      const normalQueries = [
+        ...dq,
+        'What happens if a check slows down?',
+        'What is the traffic and latency budget?',
+        'How should storage and audit logs work?',
+      ];
+      for (const q of normalQueries) {
+        const ans = answerDesignClarificationOffline(day.design, q);
+        expect(ans.length).toBeGreaterThan(20);
+        const normAns = ans.toLowerCase().replace(/[^a-z0-9]+/g, ' ');
+        for (const node of day.design.perfectAnswer.architecture.nodes) {
+          const normLabel = node.label.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+          if (normLabel.length >= 5) {
+            expect(
+              normAns.includes(normLabel),
+              `Day ${day.day} query "${q}" leaked hidden reference block "${node.label}" in: ${ans}`,
+            ).toBe(false);
+          }
+        }
+      }
     }
   });
 });
