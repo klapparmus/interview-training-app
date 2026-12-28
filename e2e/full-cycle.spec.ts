@@ -180,6 +180,19 @@ test.describe('Full-Cycle E2E Interview Walkthrough', () => {
     await expect(startSprintBtn).toBeVisible();
     await expect(page.getByTestId('data-structure-trace')).toHaveCount(0);
     await expect(page.getByText('Python 3 Perfect Solution')).toHaveCount(0);
+    await expect(page.locator('body')).not.toContainText(
+      /plain[- ]english|simple[- ]english|not brand names|zero jargon/i,
+    );
+
+    // Ask a clarifying question on the coding problem before starting timer (spoiler-free!)
+    await page
+      .getByTestId('coding-question-clarify-input')
+      .fill('What input size and speed limits should I target?');
+    await page.getByTestId('coding-question-clarify-ask-btn').click();
+    const codingClarifyLog = page.getByTestId('coding-question-clarify-log');
+    await expect(codingClarifyLog).toBeVisible();
+    await expect(codingClarifyLog).toContainText('Interviewer:');
+    await expect(codingClarifyLog).not.toContainText('class InMemoryKVStore');
 
     if (isMobileProject) {
       await expectNoHorizontalOverflow(page);
@@ -383,11 +396,14 @@ test.describe('Full-Cycle E2E Interview Walkthrough', () => {
 
     await page.getByTestId('open-design-cta').click();
 
-    // Phase 1: Question First (zero spoilers)
+    // Phase 1: Question First (zero spoilers, zero meta-English notes)
     const startDesignBtn = page.getByTestId('start-design-sprint');
     await expect(startDesignBtn).toBeVisible();
     await expect(page.getByTestId('design-rubric')).toHaveCount(0);
     await expect(page.getByTestId('progressive-architecture')).toHaveCount(0);
+    await expect(page.locator('body')).not.toContainText(
+      /plain[- ]english|simple[- ]english|not brand names|zero jargon/i,
+    );
     if (isMobileProject) {
       await expectNoHorizontalOverflow(page);
     }
@@ -398,13 +414,30 @@ test.describe('Full-Cycle E2E Interview Walkthrough', () => {
     await expect(timerDisplay).toBeVisible();
     await expect(timerDisplay).toHaveText(/^(30:00|29:[45]\d)$/);
 
-    // Tap clarifying questions to uncover exact QPS, p99 SLA, and safety policy
+    // Persistent Design Question must remain visible after starting exercise!
+    const questionReminder = page.getByTestId('design-question-reminder');
+    await expect(questionReminder).toBeVisible();
+    await expect(page.getByTestId('design-question-prompt')).toBeVisible();
+    await page.getByTestId('toggle-design-question-btn').click();
+    await expect(page.getByTestId('design-question-prompt')).toHaveCount(0);
+    await page.getByTestId('toggle-design-question-btn').click();
+    await expect(page.getByTestId('design-question-prompt')).toBeVisible();
+
+    // Tap suggested clarifying questions AND ask a custom clarifying question
     await page.getByTestId('clarify-question-0').click();
     await expect(page.getByTestId('clarify-answer-0')).toBeVisible();
     await page.getByTestId('clarify-question-1').click();
     await expect(page.getByTestId('clarify-answer-1')).toBeVisible();
     await page.getByTestId('clarify-question-2').click();
     await expect(page.getByTestId('clarify-answer-2')).toBeVisible();
+
+    await page
+      .getByTestId('design-step1-clarify-input')
+      .fill('What happens if a core safety check slows down?');
+    await page.getByTestId('design-step1-clarify-ask-btn').click();
+    const designClarifyLog = page.getByTestId('design-step1-clarify-log');
+    await expect(designClarifyLog).toBeVisible();
+    await expect(designClarifyLog).toContainText('Interviewer:');
 
     const scopeBox = page.getByTestId('design-scope-textarea');
     await expect(scopeBox).toBeVisible();
@@ -431,24 +464,36 @@ test.describe('Full-Cycle E2E Interview Walkthrough', () => {
       await expectNoHorizontalOverflow(page);
     }
 
-    // Step 2: Interactive Tap-to-Build Live Whiteboard
+    // Step 2: Interactive Whiteboard — Question stays visible + explicit choose guide + right & wrong discussion
     await gotoWbBtn.click();
+    await expect(page.getByTestId('design-question-reminder')).toBeVisible();
+    await expect(page.getByTestId('design-question-prompt')).toBeVisible();
     await expect(page.getByTestId('live-whiteboard-empty')).toBeVisible();
+    await expect(page.getByTestId('whiteboard-choose-guide')).toContainText(
+      /Pick selectively|should not be chosen/i,
+    );
+    await expect(page.locator('body')).not.toContainText(
+      /plain[- ]english|simple[- ]english|not brand names|zero jargon/i,
+    );
 
     const palette = page.getByTestId('component-palette');
-    const paletteBtns = palette.locator('button[data-testid^="palette-btn-"]');
-    const btnCount = await paletteBtns.count();
-    expect(btnCount).toBeGreaterThanOrEqual(6);
+    const distractorBtns = palette.locator('button[data-testid^="palette-btn-distractor_"]');
+    const refBtns = palette.locator(
+      'button[data-testid^="palette-btn-"]:not([data-testid^="palette-btn-distractor_"])',
+    );
+    expect(await distractorBtns.count()).toBe(3);
+    expect(await refBtns.count()).toBeGreaterThanOrEqual(4);
 
-    // Tap 4 components and verify Live Whiteboard SVG renders & auto-wires immediately
-    await paletteBtns.nth(0).click();
-    await paletteBtns.nth(1).click();
-    await paletteBtns.nth(3).click();
-    await paletteBtns.nth(btnCount - 1).click();
+    // Choose 3 right pieces + 2 wrong pieces so we verify BOTH right & wrong discussion + smart skip!
+    await refBtns.nth(0).click();
+    await refBtns.nth(1).click();
+    await refBtns.nth(2).click();
+    await distractorBtns.nth(0).click();
+    await distractorBtns.nth(1).click();
 
     const liveBoard = page.getByTestId('live-whiteboard-diagram');
     await expect(liveBoard).toBeVisible();
-    expect(await liveBoard.locator('[data-arch-node]').count()).toBeGreaterThanOrEqual(4);
+    expect(await liveBoard.locator('[data-arch-node]').count()).toBeGreaterThanOrEqual(5);
     expect(await liveBoard.locator('svg path').count()).toBeGreaterThan(0);
 
     // Verify generous expandable Flow explanation textarea
@@ -464,10 +509,20 @@ test.describe('Full-Cycle E2E Interview Walkthrough', () => {
     await page.getByTestId('toggle-expand-composer').click();
 
     await flowTextarea.fill(
-      'API Gateway -> Safety Classifier -> Kafka -> ClickHouse. Define Python @dataclass SafetyDecision with policy_version and audit trace.',
+      'Entry Guard -> Safety Scorer -> Background Audit Queue. Define Python @dataclass SafetyDecision with policy_version and audit trace.',
     );
     await page.getByTestId('check-architecture-btn').click();
     await expect(page.getByTestId('architecture-critique-panel')).toBeVisible();
+    await expect(page.getByTestId('critique-right-selections')).toBeVisible();
+    await expect(page.getByTestId('critique-wrong-selections')).toBeVisible();
+    await expect(page.getByTestId('critique-skipped-traps')).toBeVisible();
+
+    // Remove 1 wrong choice via 1-tap Remove button (keep the 2nd wrong choice to verify Phase 3 diff too)
+    const removeWrongBtns = page.locator('button[data-testid^="remove-wrong-"]');
+    expect(await removeWrongBtns.count()).toBe(2);
+    await removeWrongBtns.first().click();
+    expect(await removeWrongBtns.count()).toBe(1);
+
     const gotoDdBtn = page.getByTestId('goto-deep-dive-btn');
     await expect(gotoDdBtn).toBeVisible();
     expect(
@@ -478,8 +533,13 @@ test.describe('Full-Cycle E2E Interview Walkthrough', () => {
       await expectNoHorizontalOverflow(page);
     }
 
-    // Step 3: Anthropic Staff+ Failure Modes & Trade-Off Deep Dives
+    // Step 3: Failure Modes & Trade-Off Deep Dives — Question stays visible & zero meta-English notes
     await gotoDdBtn.click();
+    await expect(page.getByTestId('design-question-reminder')).toBeVisible();
+    await expect(page.getByTestId('design-question-prompt')).toBeVisible();
+    await expect(page.locator('body')).not.toContainText(
+      /plain[- ]english|simple[- ]english|not brand names|zero jargon/i,
+    );
 
     // Verify zero mid-word ellipsis truncation across all 6 strategy options
     const allProbeOptTexts = await page
@@ -516,6 +576,11 @@ test.describe('Full-Cycle E2E Interview Walkthrough', () => {
 
     // Phase 3: Step-by-Step Progressive Reference Architecture + Whiteboard Diff + Python APIs + Drills
     await finishBtn.click();
+    await expect(page.getByTestId('design-solution-question-reminder')).toBeVisible();
+    await expect(page.getByTestId('diff-wrong-selections')).toBeVisible();
+    await expect(page.locator('body')).not.toContainText(
+      /plain[- ]english|simple[- ]english|not brand names|zero jargon/i,
+    );
 
     const progArch = page.getByTestId('progressive-architecture');
     await expect(progArch).toBeVisible();

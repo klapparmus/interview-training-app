@@ -38,12 +38,17 @@ import {
   type CorrectionReport,
 } from '../engine/correctionExplainer';
 import {
+  askCodingClarification,
+  buildCodingQuickQuestions,
+} from '../engine/clarificationResponder';
+import {
   pauseTimer,
   resumeTimer,
   startTimer,
 } from '../storage/progressStore';
 import { useWallClockTimer } from '../hooks/useWallClockTimer';
 import { useVisualViewportHeight } from '../hooks/useVisualViewportHeight';
+import { ClarifyQuestionBox } from './ClarifyQuestionBox';
 import { PythonEditor } from './PythonEditor';
 import { DataStructureTraceView } from './DataStructureTraceView';
 import { RichInlineText } from './RichInlineText';
@@ -550,6 +555,33 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
     }));
   };
 
+  const codingQuickQuestions = useMemo(
+    () => buildCodingQuickQuestions(problem),
+    [problem],
+  );
+  const codingClarifications = progress.clarifications ?? [];
+
+  const handleAskClarification = useCallback(
+    async (question: string): Promise<void> => {
+      const res = await askCodingClarification(problem, question, settings);
+      const now = Date.now();
+      onUpdateProgress((prev) => ({
+        ...prev,
+        clarifications: [
+          ...(prev.clarifications ?? []),
+          {
+            id: `cq-${now}-${Math.random().toString(36).slice(2, 6)}`,
+            question,
+            answer: res.answer,
+            timestampMs: now,
+            source: res.source,
+          },
+        ],
+      }));
+    },
+    [onUpdateProgress, problem, settings],
+  );
+
   const handleAskGeminiCritique = async (): Promise<void> => {
     if (!settings.geminiApiKey.trim() || isAskingGemini) return;
     setIsAskingGemini(true);
@@ -776,6 +808,17 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
               <pre className="example-pre">{problem.examples}</pre>
             </div>
 
+            <ClarifyQuestionBox
+              title="Ask a Clarifying Question"
+              subtitle="Ask about edge cases, limits, or expected inputs before starting your timer."
+              placeholder="Ask about edge cases, input size, or return values…"
+              quickQuestions={codingQuickQuestions}
+              history={codingClarifications}
+              onAsk={handleAskClarification}
+              testIdPrefix="coding-question"
+              compact
+            />
+
             <div
               style={{
                 paddingTop: 12,
@@ -804,7 +847,7 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
                 }}
               >
                 Write freely without syntax nagging, then tap <strong>Check</strong>{' '}
-                for plain-English corrections, the Perfect Solution, and follow-up drills.
+                to review corrections, the Perfect Solution, and follow-up drills.
               </p>
             </div>
           </article>
@@ -1101,6 +1144,16 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
                   )}
                 </section>
               )}
+
+              <ClarifyQuestionBox
+                title="Ask a Clarifying Question"
+                placeholder="Ask about edge cases, input size, or return values…"
+                quickQuestions={codingQuickQuestions}
+                history={codingClarifications}
+                onAsk={handleAskClarification}
+                testIdPrefix="coding-sprint"
+                compact
+              />
             </div>
 
             {/* RIGHT PANE: Full-Height Mobile-Fit Python Scratchpad */}

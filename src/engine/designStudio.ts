@@ -31,13 +31,23 @@ export interface PaletteComponent {
   sub: string;
   tier: Tier;
   isReference: boolean;
+  whyRight?: string;
   tradeoffWarning?: string;
+}
+
+export interface ArchitectureSelectionReview {
+  id: string;
+  label: string;
+  reason: string;
 }
 
 export interface ArchitectureCritique {
   coveragePct: number;
   headline: string;
   matchedLabels: string[];
+  rightSelections: ArchitectureSelectionReview[];
+  wrongSelections: ArchitectureSelectionReview[];
+  skippedTraps: ArchitectureSelectionReview[];
   missingTierWarnings: string[];
   coachingNudges: string[];
   distractorWarnings: Array<{ label: string; reason: string }>;
@@ -206,6 +216,24 @@ export function evaluateScopeDraft(
 
 const DISTRACTOR_POOL: readonly PaletteComponent[] = [
   {
+    id: 'distractor_sticky_lb',
+    label: 'Server-Pinned Sessions',
+    sub: 'Keeps user state on 1 server',
+    tier: 'edge',
+    isReference: false,
+    tradeoffWarning:
+      'Pinning each user to one server’s local memory overloads busy machines during spikes and wipes progress if that server restarts. Keep app servers stateless and share fast state in a shared memory cache instead.',
+  },
+  {
+    id: 'distractor_client_safety',
+    label: 'Client-Side Safety Check',
+    sub: 'Runs safety rules on user device',
+    tier: 'edge',
+    isReference: false,
+    tradeoffWarning:
+      'Running safety checks on a user’s phone or browser lets attackers skip or tamper with them. Always enforce safety and access rules on servers you control.',
+  },
+  {
     id: 'distractor_direct_db',
     label: 'Direct App → Database',
     sub: 'Skip entry guard & cache',
@@ -215,13 +243,13 @@ const DISTRACTOR_POOL: readonly PaletteComponent[] = [
       'Letting user apps talk straight to storage skips login checks, rate limits, and safety rules—any traffic spike or bad actor can overwhelm or bypass your system.',
   },
   {
-    id: 'distractor_sticky_lb',
-    label: 'Server-Pinned Sessions',
-    sub: 'Keeps user state on 1 server',
-    tier: 'edge',
+    id: 'distractor_sync_audit',
+    label: 'Blocking Audit Writer',
+    sub: 'Waits for log write before replying',
+    tier: 'core',
     isReference: false,
     tradeoffWarning:
-      'Pinning each user to one server’s local memory overloads busy servers during spikes and wipes progress if that server restarts. Keep app servers stateless and share fast state in a shared memory cache instead.',
+      'Making every live user wait until audit logs finish saving slows down replies and means a logging hiccup stalls your whole service. Send logs through a background queue instead.',
   },
   {
     id: 'distractor_cron_poll',
@@ -233,6 +261,15 @@ const DISTRACTOR_POOL: readonly PaletteComponent[] = [
       'Scanning the main database every hour adds up to an hour of delay and slows down live users with heavy reads. A background event queue hands off new work right away without loading the main database.',
   },
   {
+    id: 'distractor_unbounded_retry',
+    label: 'Instant Retry Loop',
+    sub: 'Retries failed calls non-stop',
+    tier: 'async',
+    isReference: false,
+    tradeoffWarning:
+      'Retrying failed calls immediately with no backoff or cutoff multiplies traffic 5–10x during a slowdown, turning a small hiccup into a full outage.',
+  },
+  {
     id: 'distractor_single_sql',
     label: 'One Shared Database',
     sub: 'All live + history writes',
@@ -241,12 +278,35 @@ const DISTRACTOR_POOL: readonly PaletteComponent[] = [
     tradeoffWarning:
       'Pushing fast counters, user records, and massive audit history into a single database creates one big write bottleneck—slow log writes end up slowing down live requests.',
   },
+  {
+    id: 'distractor_global_lock',
+    label: 'Global Table Lock',
+    sub: 'Locks whole table per write',
+    tier: 'store',
+    isReference: false,
+    tradeoffWarning:
+      'Locking a shared table on every write forces parallel requests to wait in single file, collapsing speed as soon as traffic climbs.',
+  },
 ];
 
+export function buildWhyComponentFits(node: ArchDiagramNode): string {
+  const role = (node.sub || 'Essential part of this design').trim();
+  switch (node.tier) {
+    case 'edge':
+      return `${role} — protects the front door so bursty or unsafe traffic is filtered before hitting core workers.`;
+    case 'core':
+      return `${role} — handles core decision work on the main request path.`;
+    case 'store':
+      return `${role} — keeps lookups fast or stores important state safely without overloading live workers.`;
+    case 'async':
+      return `${role} — runs off the main request path so users never wait on slower background work.`;
+  }
+}
+
 /**
- * Step 2 Palette: Builds a curated tap-to-build component tray containing the
- * problem's real architecture building blocks + 3 realistic trade-off distractors,
- * ordered deterministically within each tier so the candidate actively decides.
+ * Step 2 Palette: Builds a curated component tray containing the problem's real
+ * building blocks plus 3 tempting options that should not be chosen (spread across
+ * distinct tiers), ordered deterministically so the user actively chooses.
  */
 export function buildComponentPalette(
   problem: SystemDesignProblem,
@@ -258,16 +318,27 @@ export function buildComponentPalette(
     sub: n.sub ?? 'Core component',
     tier: n.tier,
     isReference: true,
+    whyRight: buildWhyComponentFits(n),
   }));
 
   const existingLabels = new Set(refItems.map((i) => normalizeToken(i.label)));
-  const distractors = deterministicShift(
-    DISTRACTOR_POOL.filter((d) => !existingLabels.has(normalizeToken(d.label))),
-    problem.day,
-  ).slice(0, 3);
+  const tiers: Tier[] = ['edge', 'core', 'async', 'store'];
+  const rotatedTiers = deterministicShift(tiers, problem.day);
+  const distractors: PaletteComponent[] = [];
+
+  for (const tier of rotatedTiers) {
+    if (distractors.length >= 3) break;
+    const candidates = DISTRACTOR_POOL.filter(
+      (d) => d.tier === tier && !existingLabels.has(normalizeToken(d.label)),
+    );
+    if (candidates.length === 0) continue;
+    const pickIndex =
+      (Math.floor(problem.day / 4) + problem.day + tier.length) %
+      candidates.length;
+    distractors.push(candidates[pickIndex]);
+  }
 
   const combined = [...refItems, ...distractors];
-  const tiers: Tier[] = ['edge', 'core', 'async', 'store'];
   const out: PaletteComponent[] = [];
 
   for (const tier of tiers) {
@@ -459,6 +530,7 @@ export function critiqueStudioArchitecture(
 ): ArchitectureCritique {
   const palette = buildComponentPalette(problem);
   const paletteById = new Map(palette.map((p) => [p.id, p]));
+  const selectedSet = new Set(selectedIds);
   const refNodes = problem.perfectAnswer.architecture.nodes;
 
   const placedIds = new Set(whiteboard.nodes.map((n) => n.id));
@@ -472,13 +544,38 @@ export function critiqueStudioArchitecture(
     );
   });
 
+  const rightSelections: ArchitectureSelectionReview[] = matchedNodes.map(
+    (node) => ({
+      id: node.id,
+      label: node.label,
+      reason: buildWhyComponentFits(node),
+    }),
+  );
+
+  const wrongSelections: ArchitectureSelectionReview[] = [];
   const distractorWarnings: Array<{ label: string; reason: string }> = [];
   for (const id of selectedIds) {
     const item = paletteById.get(id);
     if (item && !item.isReference && item.tradeoffWarning) {
-      distractorWarnings.push({ label: item.label, reason: item.tradeoffWarning });
+      wrongSelections.push({
+        id: item.id,
+        label: item.label,
+        reason: item.tradeoffWarning,
+      });
+      distractorWarnings.push({
+        label: item.label,
+        reason: item.tradeoffWarning,
+      });
     }
   }
+
+  const skippedTraps: ArchitectureSelectionReview[] = palette
+    .filter((item) => !item.isReference && !selectedSet.has(item.id) && item.tradeoffWarning)
+    .map((item) => ({
+      id: item.id,
+      label: item.label,
+      reason: item.tradeoffWarning!,
+    }));
 
   const tierNames: Record<Tier, string> = {
     edge: 'Front Door & Limits',
@@ -494,7 +591,14 @@ export function critiqueStudioArchitecture(
   };
 
   const refTiers = new Set(refNodes.map((n) => n.tier));
-  const placedTiers = new Set(whiteboard.nodes.map((n) => n.tier));
+  const placedTiers = new Set(
+    whiteboard.nodes
+      .filter((n) => {
+        const item = paletteById.get(n.id);
+        return !item || item.isReference;
+      })
+      .map((n) => n.tier),
+  );
   const missingTierWarnings: string[] = [];
 
   for (const tier of ['edge', 'core', 'async', 'store'] as const) {
@@ -517,19 +621,24 @@ export function critiqueStudioArchitecture(
       ? Math.round((matchedNodes.length / refNodes.length) * 100)
       : 0;
 
-  let headline = 'Good start — tighten these missing pieces';
+  let headline = `Good start (${rightSelections.length}/${refNodes.length} right choices) — check what is still missing`;
   if (whiteboard.nodes.length === 0) {
-    headline = 'Tap 3–5 building blocks above to sketch your diagram first';
-  } else if (coveragePct >= 75 && distractorWarnings.length === 0 && missingTierWarnings.length === 0) {
-    headline = `Solid setup (${matchedNodes.length}/${refNodes.length} key pieces connected cleanly!)`;
-  } else if (distractorWarnings.length > 0) {
-    headline = `Watch out: ${distractorWarnings.length} choice${distractorWarnings.length > 1 ? 's' : ''} will break or slow down under heavy load`;
+    headline = 'Choose the components this system needs above, then check your choices';
+  } else if (wrongSelections.length > 0 && rightSelections.length > 0) {
+    headline = `${rightSelections.length} right choice${rightSelections.length > 1 ? 's' : ''}, ${wrongSelections.length} to reconsider`;
+  } else if (wrongSelections.length > 0) {
+    headline = `Watch out — ${wrongSelections.length} choice${wrongSelections.length > 1 ? 's' : ''} should not be used here`;
+  } else if (coveragePct >= 75 && missingTierWarnings.length === 0) {
+    headline = `Strong choices (${rightSelections.length}/${refNodes.length} key pieces and 0 wrong picks)`;
   }
 
   return {
     coveragePct,
     headline,
     matchedLabels: matchedNodes.map((n) => n.label),
+    rightSelections,
+    wrongSelections,
+    skippedTraps,
     missingTierWarnings,
     coachingNudges: coachingNudges.slice(0, 2),
     distractorWarnings,
@@ -760,7 +869,7 @@ export function evaluateProbeDefense(
   return {
     verdict: isStrong ? 'strong' : 'needs_sharpening',
     headline: choseStrong
-      ? 'Right call — compare your reasoning with the plain-English takeaway'
+      ? 'Right call — compare your reasoning with the takeaway below'
       : chosenOption
         ? 'That choice creates a real risk — here is why the safer design wins'
         : 'Review what works best and why below',

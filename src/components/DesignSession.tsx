@@ -5,6 +5,8 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Copy,
   Flame,
@@ -21,6 +23,7 @@ import {
   Plus,
   ShieldAlert,
   Sparkles,
+  X,
 } from 'lucide-react';
 import type { DesignDrill, SystemDesignProblem } from '../types/curriculum';
 import type {
@@ -30,6 +33,10 @@ import type {
   DesignStudioStep,
   DrillDesignProgress,
 } from '../types/state';
+import {
+  askDesignClarification,
+  buildDesignQuickQuestions,
+} from '../engine/clarificationResponder';
 import { evaluateRubricFromTranscript } from '../engine/designInterviewer';
 import {
   buildClarifyingQuestions,
@@ -37,6 +44,7 @@ import {
   buildProgressiveReferenceSteps,
   buildStaffProbes,
   buildStudioWhiteboard,
+  buildWhyComponentFits,
   critiqueStudioArchitecture,
   diffWhiteboardVsReference,
   evaluateProbeDefense,
@@ -51,6 +59,7 @@ import {
 import { pauseTimer, resumeTimer, startTimer } from '../storage/progressStore';
 import { useWallClockTimer } from '../hooks/useWallClockTimer';
 import { ArchitectureDiagramView } from './ArchitectureDiagramView';
+import { ClarifyQuestionBox } from './ClarifyQuestionBox';
 import { ProgressiveArchitectureView } from './ProgressiveArchitectureView';
 import { PythonEditor } from './PythonEditor';
 import { RichInlineText } from './RichInlineText';
@@ -206,6 +215,8 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
   onUpdateDrillProgress,
   onBack,
 }) => {
+  const [questionExpanded, setQuestionExpanded] = useState(true);
+  const [showQuickClarifyDrawer, setShowQuickClarifyDrawer] = useState(false);
   const [flowExpanded, setFlowExpanded] = useState(false);
   const [listeningTarget, setListeningTarget] = useState<string | null>(null);
   const [copiedSchema, setCopiedSchema] = useState(false);
@@ -223,7 +234,15 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
     () => buildClarifyingQuestions(problem),
     [problem],
   );
+  const designQuickQuestions = useMemo(
+    () => buildDesignQuickQuestions(problem),
+    [problem],
+  );
   const palette = useMemo(() => buildComponentPalette(problem), [problem]);
+  const paletteById = useMemo(
+    () => new Map(palette.map((p) => [p.id, p])),
+    [palette],
+  );
   const staffProbes = useMemo(() => buildStaffProbes(problem), [problem]);
   const progressiveSteps = useMemo(
     () => buildProgressiveReferenceSteps(problem),
@@ -232,6 +251,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
 
   const studioStep: DesignStudioStep = progress.studioStep ?? 'clarify';
   const askedClarifierIds = progress.askedClarifierIds ?? [];
+  const customClarifications = progress.customClarifications ?? [];
   const scopeDraft = progress.scopeDraft ?? '';
   const scopeChecked = Boolean(progress.scopeChecked);
   const selectedPaletteIds = progress.selectedPaletteIds ?? [];
@@ -268,6 +288,8 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
   );
 
   useEffect(() => {
+    setQuestionExpanded(true);
+    setShowQuickClarifyDrawer(false);
     setFlowExpanded(false);
     setGeminiError(null);
     setDiagramGeminiNote(null);
@@ -281,6 +303,27 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
       setListeningTarget(null);
     };
   }, [problem.id]);
+
+  const handleAskDesignClarification = useCallback(
+    async (question: string): Promise<void> => {
+      const res = await askDesignClarification(problem, question, settings);
+      const now = Date.now();
+      onUpdateProgress((prev) => ({
+        ...prev,
+        customClarifications: [
+          ...(prev.customClarifications ?? []),
+          {
+            id: `dq-${now}-${Math.random().toString(36).slice(2, 6)}`,
+            question,
+            answer: res.answer,
+            timestampMs: now,
+            source: res.source,
+          },
+        ],
+      }));
+    },
+    [onUpdateProgress, problem, settings],
+  );
 
   const handleFinishSprint = useCallback(() => {
     const now = Date.now();
@@ -544,7 +587,6 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
               <RichInlineText text={problem.prompt} />
             </div>
 
-            {/* Active Delivery Framework Preview (Hello Interview + Anthropic Staff+) */}
             <div
               className="card-subtle"
               style={{
@@ -577,16 +619,16 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                 }}
               >
                 <li>
-                  <strong>Clarify Goals (~4m):</strong> Tap questions to uncover traffic size,
+                  <strong>Clarify Goals (~4m):</strong> Ask questions to uncover traffic size,
                   speed targets, and failure rules before drawing anything.
                 </li>
                 <li>
-                  <strong>Build Your Diagram (~10m):</strong> Tap functional building blocks (what
-                  each piece does, not brand names) to draw your system live and check for gaps.
+                  <strong>Build Your Diagram (~10m):</strong> Choose the building blocks this
+                  system needs, skip the ones that don’t fit, and check your choices.
                 </li>
                 <li>
-                  <strong>Test Tough Trade-Offs (~10m):</strong> Practice defending real failure
-                  scenarios and explaining what trade-off you accept and why.
+                  <strong>Test Tough Trade-Offs (~10m):</strong> Defend real failure
+                  scenarios and explain what trade-off you accept and why.
                 </li>
                 <li>
                   <strong>Step-by-Step Guide (~6m):</strong> Watch the reference system build up
@@ -594,6 +636,17 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                 </li>
               </ol>
             </div>
+
+            <ClarifyQuestionBox
+              title="Ask a Clarifying Question"
+              subtitle="Ask about traffic, speed targets, failure rules, or assumptions before starting."
+              placeholder="Ask about scale, latency, failure rules, or scope…"
+              quickQuestions={designQuickQuestions}
+              history={customClarifications}
+              onAsk={handleAskDesignClarification}
+              testIdPrefix="design-question"
+              compact
+            />
 
             <div
               style={{
@@ -622,7 +675,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                   color: 'var(--ink-muted)',
                 }}
               >
-                Zero spoilers until you check each step • Built for mobile touch &amp; voice.
+                Reference answers stay hidden until you check each step.
               </p>
             </div>
           </article>
@@ -811,6 +864,129 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
 
         {/* Active Step Content */}
         <main className="app-shell" style={{ maxWidth: 880 }}>
+          {/* Persistent Design Question Card — always visible across Steps 1, 2, and 3 */}
+          <section
+            data-testid="design-question-reminder"
+            className="card-subtle"
+            style={{
+              marginBottom: 16,
+              padding: '12px 14px',
+              borderColor: 'var(--border-strong)',
+              backgroundColor: 'var(--surface)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+              }}
+            >
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div
+                  style={{
+                    fontSize: 11,
+                    fontWeight: 700,
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.07em',
+                    color: 'var(--accent)',
+                  }}
+                >
+                  Design Question • Day {problem.day}
+                </div>
+                <div
+                  className="font-display"
+                  style={{
+                    fontSize: 16,
+                    fontWeight: 700,
+                    color: 'var(--ink)',
+                    lineHeight: 1.35,
+                    marginTop: 2,
+                  }}
+                >
+                  {problem.title}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                className="btn btn-ghost"
+                data-testid="toggle-design-question-btn"
+                aria-expanded={questionExpanded}
+                onClick={() => setQuestionExpanded((prev) => !prev)}
+                style={{
+                  minHeight: 44,
+                  padding: '0 10px',
+                  fontSize: 12.5,
+                  flexShrink: 0,
+                }}
+              >
+                <span>{questionExpanded ? 'Hide' : 'Show'}</span>
+                {questionExpanded ? (
+                  <ChevronUp size={16} aria-hidden="true" />
+                ) : (
+                  <ChevronDown size={16} aria-hidden="true" />
+                )}
+              </button>
+            </div>
+
+            {questionExpanded && (
+              <>
+                <div
+                  data-testid="design-question-prompt"
+                  style={{
+                    fontSize: 14,
+                    lineHeight: 1.6,
+                    color: 'var(--ink-secondary)',
+                    whiteSpace: 'pre-wrap',
+                  }}
+                >
+                  <RichInlineText text={problem.prompt} />
+                </div>
+
+                {studioStep !== 'clarify' && (
+                  <div>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      data-testid="question-card-ask-btn"
+                      aria-expanded={showQuickClarifyDrawer}
+                      onClick={() => setShowQuickClarifyDrawer((prev) => !prev)}
+                      style={{ minHeight: 44, fontSize: 12.5, padding: '0 12px' }}
+                    >
+                      <HelpCircle size={15} aria-hidden="true" />
+                      <span>
+                        {showQuickClarifyDrawer
+                          ? 'Hide Clarifying Questions'
+                          : customClarifications.length > 0
+                            ? `Ask a Clarifying Question (${customClarifications.length})`
+                            : 'Ask a Clarifying Question'}
+                      </span>
+                    </button>
+
+                    {showQuickClarifyDrawer && (
+                      <div style={{ marginTop: 10 }}>
+                        <ClarifyQuestionBox
+                          title="Ask the Interviewer"
+                          placeholder="Ask about scale, speed targets, failure rules, or edge cases…"
+                          quickQuestions={designQuickQuestions}
+                          history={customClarifications}
+                          onAsk={handleAskDesignClarification}
+                          testIdPrefix="design-inline"
+                          compact
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+              </>
+            )}
+          </section>
+
           {/* =============================================================== */}
           {/* STEP 1: INTERACTIVE CLARIFYING Q&A + SCOPE & MATH CHECK         */}
           {/* =============================================================== */}
@@ -852,7 +1028,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
 
                 <p style={{ margin: 0, fontSize: 14, color: 'var(--ink-secondary)' }}>
                   Good engineers ask about traffic, speed targets, and safety rules before
-                  drawing a single box. Tap each question to ask the interviewer:
+                  drawing a single box. Tap suggested questions or ask your own below:
                 </p>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -940,6 +1116,16 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                     );
                   })}
                 </div>
+
+                <ClarifyQuestionBox
+                  title="Ask Your Own Question"
+                  placeholder="Ask anything else about scale, edge cases, failure rules, or scope…"
+                  quickQuestions={designQuickQuestions}
+                  history={customClarifications}
+                  onAsk={handleAskDesignClarification}
+                  testIdPrefix="design-step1"
+                  compact
+                />
               </section>
 
               {/* Scope & Capacity Sanity Check */}
@@ -996,7 +1182,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                       scopeDraft: e.target.value,
                     }))
                   }
-                  placeholder="Summarize the peak traffic, speed target, and what happens if a check fails (block vs. allow) in 2–4 plain lines…"
+                  placeholder="Summarize peak traffic, speed targets, and whether to block or allow when a check fails…"
                   aria-label="Your scope and capacity summary"
                   style={{ width: '100%', minHeight: 120, lineHeight: 1.55 }}
                 />
@@ -1138,7 +1324,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                 <ArchitectureDiagramView
                   diagram={liveWhiteboard}
                   title={`Your Live Whiteboard (${liveWhiteboard.nodes.length} components, ${liveWhiteboard.edges.length} links)`}
-                  caption="Tap components below to add/remove boxes — arrows auto-wire across tiers."
+                  caption="Tap components below to add or remove boxes — arrows connect automatically."
                   testId="live-whiteboard-diagram"
                 />
               ) : (
@@ -1163,13 +1349,13 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                     Your Architecture Whiteboard
                   </h2>
                   <p style={{ margin: 0, fontSize: 13.5, color: 'var(--ink-secondary)' }}>
-                    Tap building blocks below to place them on your diagram — Watch out: 3
-                    blocks are common production traps!
+                    Choose only the building blocks this system needs below — skip options that
+                    don’t fit.
                   </p>
                 </section>
               )}
 
-              {/* Curated Tap-to-Add Component Palette */}
+              {/* Curated Component Selection Palette */}
               <section
                 data-testid="component-palette"
                 className="card"
@@ -1197,12 +1383,30 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                       Step 2 • High-Level Architecture (~10 min)
                     </span>
                     <h2 className="font-display" style={{ fontSize: 18, marginTop: 2 }}>
-                      Tap Components to Build Your Diagram
+                      Choose the Components Your System Needs
                     </h2>
                   </div>
                   <span className="badge badge-neutral font-mono">
-                    {selectedPaletteIds.length} placed
+                    {selectedPaletteIds.length} chosen
                   </span>
+                </div>
+
+                <div
+                  data-testid="whiteboard-choose-guide"
+                  className="card-subtle"
+                  style={{
+                    padding: '10px 12px',
+                    fontSize: 13,
+                    lineHeight: 1.5,
+                    color: 'var(--ink-secondary)',
+                    borderColor: 'var(--accent-border)',
+                    backgroundColor: 'var(--accent-soft)',
+                  }}
+                >
+                  <strong style={{ color: 'var(--ink)' }}>Pick selectively — don’t choose everything.</strong>{' '}
+                  Some options below should not be chosen because they add bottlenecks, delays, or
+                  safety gaps. Tap <strong>Check My Choices</strong> below to discuss what fits and
+                  what doesn’t.
                 </div>
 
                 {TIER_ORDER.map((tier) => {
@@ -1224,6 +1428,8 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                         {items.map((comp) => {
                           const selected = selectedPaletteIds.includes(comp.id);
+                          const showRight = architectureChecked && selected && comp.isReference;
+                          const showWrong = architectureChecked && selected && !comp.isReference;
                           return (
                             <button
                               key={comp.id}
@@ -1236,13 +1442,27 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                                 maxWidth: '100%',
                                 padding: '8px 12px',
                                 borderRadius: 12,
-                                border: selected
-                                  ? '1.5px solid var(--accent)'
-                                  : '1px solid var(--border-strong)',
-                                backgroundColor: selected
-                                  ? 'var(--accent-soft)'
-                                  : 'var(--surface)',
-                                color: selected ? 'var(--accent)' : 'var(--ink)',
+                                border: showWrong
+                                  ? '1.5px solid var(--coral-border)'
+                                  : showRight
+                                    ? '1.5px solid var(--sage-border)'
+                                    : selected
+                                      ? '1.5px solid var(--accent)'
+                                      : '1px solid var(--border-strong)',
+                                backgroundColor: showWrong
+                                  ? 'var(--coral-soft)'
+                                  : showRight
+                                    ? 'var(--sage-soft)'
+                                    : selected
+                                      ? 'var(--accent-soft)'
+                                      : 'var(--surface)',
+                                color: showWrong
+                                  ? 'var(--coral)'
+                                  : showRight
+                                    ? 'var(--sage)'
+                                    : selected
+                                      ? 'var(--accent)'
+                                      : 'var(--ink)',
                                 display: 'inline-flex',
                                 alignItems: 'center',
                                 gap: 6,
@@ -1253,7 +1473,9 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                                 lineHeight: 1.3,
                               }}
                             >
-                              {selected ? (
+                              {showWrong ? (
+                                <AlertTriangle size={14} aria-hidden="true" style={{ flexShrink: 0 }} />
+                              ) : selected ? (
                                 <Check size={14} aria-hidden="true" style={{ flexShrink: 0 }} />
                               ) : (
                                 <Plus size={14} aria-hidden="true" style={{ flexShrink: 0 }} />
@@ -1268,7 +1490,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                 })}
               </section>
 
-              {/* Explain Wiring / Custom Flows + Check My Architecture */}
+              {/* Explain Wiring / Custom Flows + Check My Choices */}
               <section
                 className="card"
                 style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
@@ -1278,7 +1500,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                     Explain How a Request Flows &amp; Why
                   </h2>
                   <p style={{ margin: '4px 0 0', fontSize: 13.5, color: 'var(--ink-secondary)' }}>
-                    Walk through what each box does in plain English (tip: typing{' '}
+                    Walk through what each chosen box does and why it belongs here (typing{' '}
                     <code className="font-mono">A -&gt; B -&gt; C</code> also draws custom
                     boxes &amp; arrows on your whiteboard).
                   </p>
@@ -1369,11 +1591,11 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                     style={{ flex: '1 1 180px' }}
                   >
                     <Check size={16} aria-hidden="true" />
-                    <span>Check My Architecture</span>
+                    <span>Check My Choices</span>
                   </button>
                 </div>
 
-                {/* Live Interviewer Critique of Your Actual Diagram */}
+                {/* Live Interviewer Discussion of Right & Wrong Selections */}
                 {architectureChecked && (
                   <div
                     data-testid="architecture-critique-panel"
@@ -1381,7 +1603,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                     style={{
                       padding: 16,
                       borderColor:
-                        architectureCritique.distractorWarnings.length > 0
+                        architectureCritique.wrongSelections.length > 0
                           ? 'var(--coral-border)'
                           : architectureCritique.coveragePct >= 75 &&
                               architectureCritique.missingTierWarnings.length === 0
@@ -1389,13 +1611,13 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                             : 'var(--accent-border)',
                       backgroundColor:
                         architectureCritique.coveragePct >= 75 &&
-                        architectureCritique.distractorWarnings.length === 0 &&
+                        architectureCritique.wrongSelections.length === 0 &&
                         architectureCritique.missingTierWarnings.length === 0
                           ? 'var(--sage-soft)'
-                          : 'var(--accent-soft)',
+                          : 'var(--surface-tint)',
                       display: 'flex',
                       flexDirection: 'column',
-                      gap: 12,
+                      gap: 14,
                     }}
                   >
                     <div
@@ -1410,53 +1632,156 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                       <strong style={{ fontSize: 15, color: 'var(--ink)' }}>
                         {architectureCritique.headline}
                       </strong>
-                      <span className="badge badge-neutral font-mono">
-                        {architectureCritique.coveragePct}% core blocks
-                      </span>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                        <span className="badge badge-sage font-mono">
+                          {architectureCritique.rightSelections.length}/
+                          {problem.perfectAnswer.architecture.nodes.length} right
+                        </span>
+                        {architectureCritique.wrongSelections.length > 0 && (
+                          <span
+                            className="badge font-mono"
+                            style={{
+                              backgroundColor: 'var(--coral-soft)',
+                              color: 'var(--coral)',
+                              border: '1px solid var(--coral-border)',
+                            }}
+                          >
+                            {architectureCritique.wrongSelections.length} wrong
+                          </span>
+                        )}
+                      </div>
                     </div>
 
-                    {architectureCritique.matchedLabels.length > 0 && (
-                      <div style={{ fontSize: 13.5, color: 'var(--sage)', fontWeight: 600 }}>
-                        ✓ Strong components: {architectureCritique.matchedLabels.join(', ')}
-                      </div>
-                    )}
-
-                    {architectureCritique.distractorWarnings.length > 0 && (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                        {architectureCritique.distractorWarnings.map((w) => (
+                    {/* Right Selections Discussion */}
+                    {architectureCritique.rightSelections.length > 0 && (
+                      <div
+                        data-testid="critique-right-selections"
+                        style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
+                      >
+                        <div
+                          style={{
+                            fontSize: 11.5,
+                            fontWeight: 700,
+                            textTransform: 'uppercase',
+                            letterSpacing: '0.06em',
+                            color: 'var(--sage)',
+                          }}
+                        >
+                          Right Choices ({architectureCritique.rightSelections.length})
+                        </div>
+                        {architectureCritique.rightSelections.map((item) => (
                           <div
-                            key={w.label}
+                            key={item.id}
                             style={{
-                              padding: '10px 12px',
+                              padding: '9px 12px',
                               borderRadius: 10,
-                              backgroundColor: 'var(--coral-soft)',
-                              border: '1px solid var(--coral-border)',
+                              backgroundColor: 'var(--sage-soft)',
+                              border: '1px solid var(--sage-border)',
                               fontSize: 13.5,
+                              lineHeight: 1.5,
                               color: 'var(--ink)',
                               display: 'flex',
                               gap: 8,
                               alignItems: 'flex-start',
                             }}
                           >
-                            <AlertTriangle
+                            <CheckCircle2
                               size={16}
-                              color="var(--coral)"
+                              color="var(--sage)"
                               aria-hidden="true"
                               style={{ flexShrink: 0, marginTop: 2 }}
                             />
                             <div>
-                              <strong style={{ color: 'var(--coral)' }}>
-                                Bottleneck trap ({w.label}):
-                              </strong>{' '}
-                              {w.reason}
+                              <strong style={{ color: 'var(--sage)' }}>{item.label}:</strong>{' '}
+                              {item.reason}
                             </div>
                           </div>
                         ))}
                       </div>
                     )}
 
+                    {/* Wrong Selections Discussion + 1-Tap Remove */}
+                    {architectureCritique.wrongSelections.length > 0 && (
+                      <div
+                        data-testid="critique-wrong-selections"
+                        style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
+                      >
+                        <div
+                          style={{
+                            fontSize: 11.5,
+                            fontWeight: 700,
+                            textTransform: 'uppercase',
+                            letterSpacing: '0.06em',
+                            color: 'var(--coral)',
+                          }}
+                        >
+                          Should Not Be Chosen ({architectureCritique.wrongSelections.length})
+                        </div>
+                        {architectureCritique.wrongSelections.map((w) => (
+                          <div
+                            key={w.id}
+                            style={{
+                              padding: '10px 12px',
+                              borderRadius: 10,
+                              backgroundColor: 'var(--coral-soft)',
+                              border: '1px solid var(--coral-border)',
+                              fontSize: 13.5,
+                              lineHeight: 1.5,
+                              color: 'var(--ink)',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: 8,
+                            }}
+                          >
+                            <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+                              <AlertTriangle
+                                size={16}
+                                color="var(--coral)"
+                                aria-hidden="true"
+                                style={{ flexShrink: 0, marginTop: 2 }}
+                              />
+                              <div>
+                                <strong style={{ color: 'var(--coral)' }}>
+                                  {w.label} — skip this here:
+                                </strong>{' '}
+                                {w.reason}
+                              </div>
+                            </div>
+                            <div>
+                              <button
+                                type="button"
+                                className="btn btn-secondary"
+                                data-testid={`remove-wrong-${w.id}`}
+                                onClick={() => handleTogglePaletteComponent(w.id)}
+                                style={{
+                                  minHeight: 44,
+                                  fontSize: 12.5,
+                                  padding: '0 12px',
+                                }}
+                              >
+                                <X size={14} aria-hidden="true" />
+                                <span>Remove from Whiteboard</span>
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Missing Layers */}
                     {architectureCritique.missingTierWarnings.length > 0 && (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        <div
+                          style={{
+                            fontSize: 11.5,
+                            fontWeight: 700,
+                            textTransform: 'uppercase',
+                            letterSpacing: '0.06em',
+                            color: 'var(--accent)',
+                          }}
+                        >
+                          Missing Layers to Consider
+                        </div>
                         {architectureCritique.missingTierWarnings.map((msg, idx) => (
                           <div
                             key={idx}
@@ -1466,6 +1791,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                               backgroundColor: '#FFFFFF',
                               border: '1px solid var(--border)',
                               fontSize: 13.5,
+                              lineHeight: 1.5,
                             }}
                           >
                             <Lightbulb
@@ -1480,10 +1806,47 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                       </div>
                     )}
 
+                    {/* Smart Skips — Discuss why unchosen traps don't belong */}
+                    {architectureCritique.skippedTraps.length > 0 && (
+                      <div
+                        data-testid="critique-skipped-traps"
+                        style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
+                      >
+                        <div
+                          style={{
+                            fontSize: 11.5,
+                            fontWeight: 700,
+                            textTransform: 'uppercase',
+                            letterSpacing: '0.06em',
+                            color: 'var(--ink-muted)',
+                          }}
+                        >
+                          Good Calls Leaving Out ({architectureCritique.skippedTraps.length})
+                        </div>
+                        {architectureCritique.skippedTraps.map((trap) => (
+                          <div
+                            key={trap.id}
+                            style={{
+                              padding: '8px 12px',
+                              borderRadius: 10,
+                              backgroundColor: '#FFFFFF',
+                              border: '1px solid var(--border)',
+                              fontSize: 13,
+                              lineHeight: 1.5,
+                              color: 'var(--ink-secondary)',
+                            }}
+                          >
+                            <strong style={{ color: 'var(--ink)' }}>{trap.label}:</strong>{' '}
+                            {trap.reason}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
                     {architectureCritique.coachingNudges.length > 0 && (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                         <div style={{ fontSize: 11.5, fontWeight: 700, textTransform: 'uppercase', color: 'var(--ink-muted)' }}>
-                          Interviewer Probes On Your Diagram
+                          Interviewer Questions on Your Diagram
                         </div>
                         {architectureCritique.coachingNudges.map((nudge, idx) => (
                           <div key={idx} style={{ fontSize: 13.5, color: 'var(--ink-secondary)' }}>
@@ -1552,7 +1915,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
           )}
 
           {/* =============================================================== */}
-          {/* STEP 3: ANTHROPIC STAFF+ FAILURE MODES & CONSTRAINT PIVOTS      */}
+          {/* STEP 3: FAILURE MODES & CONSTRAINT PIVOTS                       */}
           {/* =============================================================== */}
           {studioStep === 'deep_dive' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
@@ -1571,7 +1934,7 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                 </div>
                 <p style={{ margin: 0, fontSize: 14, color: 'var(--ink-secondary)' }}>
                   Every design has a catch. For each scenario, pick the approach that solves
-                  the core problem and explain in plain English:{' '}
+                  the core problem and explain:{' '}
                   <strong>What you choose → Why it works → What downside you accept → How you limit the risk</strong>.
                 </p>
               </section>
@@ -1827,11 +2190,11 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
               >
                 <div>
                   <h2 className="font-display" style={{ fontSize: 18 }}>
-                    Ready for the Step-by-Step Staff+ Debrief?
+                    Ready for the Step-by-Step Debrief?
                   </h2>
                   <p style={{ margin: '4px 0 0', fontSize: 14, color: 'var(--ink-secondary)' }}>
-                    Walk through the Reference Architecture layer-by-layer, diff your
-                    whiteboard components, and inspect the Python 3 data contracts.
+                    Walk through the reference design layer by layer, review your right and wrong
+                    whiteboard choices, and inspect the Python data shapes.
                   </p>
                 </div>
                 <button
@@ -1904,19 +2267,34 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
 
       <main className="app-shell" style={{ maxWidth: 960 }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
-          <div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
-              <span className="badge badge-terracotta">
-                Day {problem.day} • Staff+ Design Debrief
-              </span>
-              <span className="badge badge-neutral badge-wrap">{problem.bookAnchor}</span>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
+                <span className="badge badge-terracotta">
+                  Day {problem.day} • Design Debrief
+                </span>
+                <span className="badge badge-neutral badge-wrap">{problem.bookAnchor}</span>
+              </div>
+              <h1 className="font-display" style={{ fontSize: 'clamp(21px, 4.5vw, 27px)' }}>
+                {problem.title}
+              </h1>
             </div>
-            <h1 className="font-display" style={{ fontSize: 'clamp(21px, 4.5vw, 27px)' }}>
-              {problem.title}
-            </h1>
+            <div
+              data-testid="design-solution-question-reminder"
+              className="card-subtle"
+              style={{
+                padding: '12px 14px',
+                fontSize: 14,
+                lineHeight: 1.6,
+                color: 'var(--ink-secondary)',
+                whiteSpace: 'pre-wrap',
+              }}
+            >
+              <RichInlineText text={problem.prompt} />
+            </div>
           </div>
 
-          {/* 1. ByteByteGo-Style Step-by-Step Reference Architecture Walkthrough */}
+          {/* 1. Step-by-Step Reference Architecture Walkthrough */}
           <ProgressiveArchitectureView
             steps={progressiveSteps}
             problemTitle={problem.title}
@@ -1953,17 +2331,59 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
               />
 
               {whiteboardDiff.nailed.length > 0 && (
-                <div>
-                  <div style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', color: 'var(--sage)', marginBottom: 6 }}>
-                    Components You Nailed ({whiteboardDiff.nailed.length})
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', color: 'var(--sage)' }}>
+                    Right Choices You Picked ({whiteboardDiff.nailed.length})
                   </div>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                    {whiteboardDiff.nailed.map((n) => (
-                      <span key={n.id} className="badge badge-sage badge-wrap">
-                        ✓ {n.label}
-                      </span>
-                    ))}
+                  {whiteboardDiff.nailed.map((n) => (
+                    <div
+                      key={n.id}
+                      style={{
+                        padding: '9px 12px',
+                        borderRadius: 10,
+                        backgroundColor: 'var(--sage-soft)',
+                        border: '1px solid var(--sage-border)',
+                        fontSize: 13.5,
+                        lineHeight: 1.5,
+                      }}
+                    >
+                      <strong style={{ color: 'var(--sage)' }}>✓ {n.label}:</strong>{' '}
+                      {buildWhyComponentFits(n)}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {whiteboardDiff.extra.length > 0 && (
+                <div
+                  data-testid="diff-wrong-selections"
+                  style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
+                >
+                  <div style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', color: 'var(--coral)' }}>
+                    Choices That Don’t Belong Here ({whiteboardDiff.extra.length})
                   </div>
+                  {whiteboardDiff.extra.map((n) => {
+                    const paletteItem = paletteById.get(n.id);
+                    const reason =
+                      paletteItem?.tradeoffWarning ??
+                      'Not needed for the core design — leaving out extra moving parts keeps the system simpler and easier to run reliably.';
+                    return (
+                      <div
+                        key={n.id}
+                        style={{
+                          padding: '9px 12px',
+                          borderRadius: 10,
+                          backgroundColor: 'var(--coral-soft)',
+                          border: '1px solid var(--coral-border)',
+                          fontSize: 13.5,
+                          lineHeight: 1.5,
+                        }}
+                      >
+                        <strong style={{ color: 'var(--coral)' }}>{n.label}:</strong>{' '}
+                        {reason}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
 
@@ -1977,10 +2397,10 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
                       <div
                         key={n.id}
                         className="card-subtle"
-                        style={{ padding: '9px 12px', fontSize: 13.5 }}
+                        style={{ padding: '9px 12px', fontSize: 13.5, lineHeight: 1.5 }}
                       >
                         <strong>{n.label}</strong>
-                        {n.sub ? ` — ${n.sub}` : ''} ({n.tier})
+                        {n.sub ? ` — ${n.sub}` : ''} ({TIER_GROUP_LABELS[n.tier]})
                       </div>
                     ))}
                   </div>
@@ -2062,10 +2482,10 @@ export const DesignSession: React.FC<DesignSessionProps> = ({
             </div>
           </section>
 
-          {/* 4. Plain-English 4-Step Guide & Python Data Shapes */}
+          {/* 4. 4-Step Reference Guide & Python Data Shapes */}
           <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
             <h2 className="font-display" style={{ fontSize: 19 }}>
-              Plain-English 4-Step Guide &amp; Python Data Shapes
+              4-Step Reference Guide &amp; Python Data Shapes
             </h2>
 
             <div>

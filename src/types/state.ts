@@ -41,12 +41,21 @@ export interface ChatTurn {
   newNodeIds?: string[];
 }
 
+export interface ClarificationQA {
+  id: string;
+  question: string;
+  answer: string;
+  timestampMs: number;
+  source?: 'curated' | 'gemini';
+}
+
 export interface CodingProgress {
   phase: SessionPhase;
   timer: WallClockTimer;
   code: string;
   lastRun?: PythonRunReport;
   aiCritique?: string;
+  clarifications?: ClarificationQA[];
   completedAtMs?: number;
 }
 
@@ -70,6 +79,7 @@ export interface DesignProgress {
   completedAtMs?: number;
   studioStep?: DesignStudioStep;
   askedClarifierIds?: string[];
+  customClarifications?: ClarificationQA[];
   scopeDraft?: string;
   scopeChecked?: boolean;
   selectedPaletteIds?: string[];

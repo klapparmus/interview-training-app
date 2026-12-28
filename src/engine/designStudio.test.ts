@@ -63,9 +63,26 @@ describe('designStudio engine', () => {
 
     const critique = critiqueStudioArchitecture(day1Design, selected, board, '');
     expect(critique.distractorWarnings).toHaveLength(1);
+    expect(critique.wrongSelections).toHaveLength(1);
+    expect(critique.wrongSelections[0].id).toBe(distractors[0].id);
+    expect(critique.rightSelections.length).toBeGreaterThanOrEqual(2);
+    expect(critique.rightSelections[0].reason.length).toBeGreaterThan(20);
+    expect(critique.skippedTraps).toHaveLength(2);
     expect(critique.matchedLabels.length).toBeGreaterThanOrEqual(2);
 
-    // Select all reference nodes -> high coverage, zero distractor warnings
+    // Every day across all 30 days must have 3 distractors from 3 distinct tiers and whyRight on all ref blocks
+    for (const day of allDays) {
+      const dayPalette = buildComponentPalette(day.design);
+      const dayDistractors = dayPalette.filter((p) => !p.isReference);
+      const dayRefs = dayPalette.filter((p) => p.isReference);
+      expect(dayDistractors).toHaveLength(3);
+      expect(new Set(dayDistractors.map((d) => d.tier)).size).toBe(3);
+      for (const ref of dayRefs) {
+        expect((ref.whyRight ?? '').length).toBeGreaterThan(15);
+      }
+    }
+
+    // Select all reference nodes -> high coverage, zero wrong selections, all 3 traps smartly skipped
     const allRefIds = refItems.map((r) => r.id);
     const fullBoard = buildStudioWhiteboard(day1Design, allRefIds, '');
     const strongCritique = critiqueStudioArchitecture(
@@ -76,6 +93,8 @@ describe('designStudio engine', () => {
     );
     expect(strongCritique.coveragePct).toBe(100);
     expect(strongCritique.distractorWarnings).toHaveLength(0);
+    expect(strongCritique.wrongSelections).toHaveLength(0);
+    expect(strongCritique.skippedTraps).toHaveLength(3);
     expect(strongCritique.missingTierWarnings).toHaveLength(0);
 
     const diff = diffWhiteboardVsReference(

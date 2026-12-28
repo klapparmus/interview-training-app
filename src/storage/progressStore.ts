@@ -211,7 +211,8 @@ export function hasAnyProgress(state: PersistedProgressState): boolean {
       entry.completedAtMs ||
       entry.phase !== 'question' ||
       entry.lastRun ||
-      entry.aiCritique
+      entry.aiCritique ||
+      (entry.clarifications && entry.clarifications.length > 0)
     ) {
       return true;
     }
@@ -222,6 +223,7 @@ export function hasAnyProgress(state: PersistedProgressState): boolean {
       entry.phase !== 'question' ||
       (entry.transcript && entry.transcript.length > 0) ||
       (entry.askedClarifierIds && entry.askedClarifierIds.length > 0) ||
+      (entry.customClarifications && entry.customClarifications.length > 0) ||
       (entry.selectedPaletteIds && entry.selectedPaletteIds.length > 0) ||
       Boolean(entry.scopeDraft?.trim()) ||
       Boolean(entry.customFlowNotes?.trim()) ||
