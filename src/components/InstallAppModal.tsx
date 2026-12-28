@@ -17,6 +17,8 @@ export interface InstallAppModalProps {
   platform: DevicePlatform;
   isInAppBrowser: boolean;
   isSharedGithubOrigin?: boolean;
+  hasSavedProgress?: boolean;
+  transferUrl?: string;
   onClose: () => void;
 }
 
@@ -25,6 +27,8 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({
   platform,
   isInAppBrowser,
   isSharedGithubOrigin = false,
+  hasSavedProgress = false,
+  transferUrl,
   onClose,
 }) => {
   const [copiedUrl, setCopiedUrl] = useState(false);
@@ -44,7 +48,7 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({
   if (!open) return null;
 
   const targetInstallUrl = isSharedGithubOrigin
-    ? DEDICATED_PWA_URL
+    ? transferUrl || DEDICATED_PWA_URL
     : typeof window !== 'undefined'
       ? window.location.href
       : DEDICATED_PWA_URL;
@@ -148,14 +152,24 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({
               <code className="font-mono">klapparmus.github.io</code>, Chrome
               refuses a second app on the same domain).
             </div>
+            {hasSavedProgress && (
+              <div style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>
+                Your completed days and notes saved on this link will move over
+                automatically when you tap below.
+              </div>
+            )}
             <a
-              href={DEDICATED_PWA_URL}
+              href={targetInstallUrl}
               className="btn btn-primary btn-full"
               data-testid="open-dedicated-install-link"
               style={{ textDecoration: 'none' }}
             >
               <ExternalLink size={16} aria-hidden="true" />
-              <span>Open Dedicated Installable Link</span>
+              <span>
+                {hasSavedProgress
+                  ? 'Move Progress & Open Installable App'
+                  : 'Open Dedicated Installable Link'}
+              </span>
             </a>
           </div>
         )}

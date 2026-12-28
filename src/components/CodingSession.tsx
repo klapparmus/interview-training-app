@@ -1908,7 +1908,11 @@ export const CodingSession: React.FC<CodingSessionProps> = ({
             testId="corrections-panel"
             onEditCode={() => {
               setMobileTab('code');
-              onUpdateProgress((prev) => ({ ...prev, phase: 'sprint' }));
+              onUpdateProgress((prev) => ({
+                ...prev,
+                phase: 'sprint',
+                code: prev.code || problem.starterCode,
+              }));
             }}
             editLabel="Edit & Re-Check Code"
             extraActions={

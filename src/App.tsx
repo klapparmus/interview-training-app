@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, CheckCircle2, Loader2, RefreshCw } from 'lucide-react';
 import type { DayModule } from './types/curriculum';
 import type {
@@ -11,20 +11,30 @@ import type {
 } from './types/state';
 import { DAY_SUMMARIES, loadDayModule } from './data/index';
 import {
+  buildCrossOriginTransferUrl,
+  countCompletedSessions,
   createTimer,
+  decodeProgressTransferToken,
+  extractSyncHashToken,
+  hasAnyProgress,
   loadProgress,
+  loadProgressFromDurableBackup,
   loadSettings,
+  markDaysCompletedThrough,
   markTodayActive,
+  mergeProgressStates,
+  requestPersistentDeviceStorage,
   resetProgress,
   saveProgress,
   saveSettings,
+  toggleDaySessionCompletion,
 } from './storage/progressStore';
 import { Dashboard, codingDayKey, designDayKey } from './components/Dashboard';
 import { CodingSession } from './components/CodingSession';
 import { DesignSession } from './components/DesignSession';
 import { SettingsModal } from './components/SettingsModal';
 import { InstallAppModal } from './components/InstallAppModal';
-import { usePwaInstall } from './hooks/usePwaInstall';
+import { DEDICATED_PWA_URL, usePwaInstall } from './hooks/usePwaInstall';
 
 type ActiveView =
   | { kind: 'dashboard' }
@@ -38,6 +48,9 @@ export function App(): React.ReactElement {
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [view, setView] = useState<ActiveView>({ kind: 'dashboard' });
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialSection, setSettingsInitialSection] = useState<
+    'default' | 'restore'
+  >('default');
   const [installModalOpen, setInstallModalOpen] = useState(false);
   const pwaInstall = usePwaInstall();
 
@@ -52,6 +65,8 @@ export function App(): React.ReactElement {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const didMountRef = useRef(false);
+  const latestProgressRef = useRef<PersistedProgressState>(progress);
+  latestProgressRef.current = progress;
 
   const showToast = useCallback((message: string) => {
     setToastMessage(message);
@@ -60,7 +75,7 @@ export function App(): React.ReactElement {
     }
     toastTimerRef.current = setTimeout(() => {
       setToastMessage(null);
-    }, 2000);
+    }, 3000);
   }, []);
 
   useEffect(() => {
@@ -71,14 +86,112 @@ export function App(): React.ReactElement {
     };
   }, []);
 
-  // Persist progress changes automatically to localStorage
+  // Persist progress changes automatically to localStorage + IndexedDB mirror
   useEffect(() => {
     if (!didMountRef.current) {
       didMountRef.current = true;
+      // Ensure existing localStorage progress is also mirrored into IndexedDB on first load
+      if (hasAnyProgress(progress)) {
+        saveProgress(progress);
+      }
       return;
     }
     saveProgress(progress);
   }, [progress]);
+
+  // On boot:
+  // 1. Handle #sync=IC1:... cross-origin transfer links (non-destructive merge + clean URL)
+  // 2. Ask browser for persistent storage so mobile OS won't evict saved days
+  // 3. Recover from IndexedDB mirror automatically if localStorage was wiped
+  useEffect(() => {
+    let cancelled = false;
+
+    const applySyncHashFromLocation = (): void => {
+      const hashToken =
+        typeof window !== 'undefined'
+          ? extractSyncHashToken(window.location.hash)
+          : null;
+      if (!hashToken) return;
+
+      const decoded = decodeProgressTransferToken(hashToken);
+      if (decoded.ok) {
+        const merged = mergeProgressStates(
+          latestProgressRef.current,
+          decoded.progress,
+        );
+        latestProgressRef.current = merged;
+        saveProgress(merged);
+        setProgress(merged);
+        const counts = countCompletedSessions(merged);
+        showToast(
+          counts.total > 0
+            ? `Progress moved over (${counts.total}/60 done) • Saved on device`
+            : 'Progress moved over • Saved on device',
+        );
+      }
+      try {
+        window.history.replaceState(
+          null,
+          '',
+          window.location.pathname + window.location.search,
+        );
+      } catch {
+        // Ignore history restriction
+      }
+    };
+
+    applySyncHashFromLocation();
+    window.addEventListener('hashchange', applySyncHashFromLocation);
+
+    void requestPersistentDeviceStorage();
+
+    void loadProgressFromDurableBackup().then((backup) => {
+      if (cancelled || !backup) return;
+      const current = latestProgressRef.current;
+      const currentCounts = countCompletedSessions(current);
+      const backupCounts = countCompletedSessions(backup);
+      const shouldRecover =
+        !hasAnyProgress(current) ||
+        backupCounts.total > currentCounts.total ||
+        backupCounts.drills > currentCounts.drills ||
+        backup.activeDates.length > current.activeDates.length;
+
+      if (!shouldRecover) return;
+
+      const recovered = mergeProgressStates(current, backup);
+      latestProgressRef.current = recovered;
+      saveProgress(recovered);
+      setProgress(recovered);
+      showToast('Recovered your saved progress on this device');
+    });
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener('hashchange', applySyncHashFromLocation);
+    };
+  }, [showToast]);
+
+  // Flush latest progress synchronously whenever mobile browser backgrounds or closes the tab
+  useEffect(() => {
+    const flushNow = (): void => {
+      if (hasAnyProgress(latestProgressRef.current)) {
+        saveProgress(latestProgressRef.current);
+      }
+    };
+    const onVisibilityChange = (): void => {
+      if (document.visibilityState === 'hidden') {
+        flushNow();
+      }
+    };
+    window.addEventListener('pagehide', flushNow);
+    window.addEventListener('beforeunload', flushNow);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', flushNow);
+      window.removeEventListener('beforeunload', flushNow);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, []);
 
   // Lazy-load week bundle for active coding/design day
   const targetDay = view.kind === 'dashboard' ? null : view.day;
@@ -300,6 +413,7 @@ export function App(): React.ReactElement {
 
   const handleImportProgress = useCallback(
     (next: PersistedProgressState) => {
+      latestProgressRef.current = next;
       setProgress(next);
       saveProgress(next);
       setView({ kind: 'dashboard' });
@@ -308,12 +422,61 @@ export function App(): React.ReactElement {
     [showToast],
   );
 
+  const handleMergeProgress = useCallback(
+    (incoming: PersistedProgressState) => {
+      setProgress((prev) => {
+        const merged = mergeProgressStates(prev, incoming);
+        latestProgressRef.current = merged;
+        saveProgress(merged);
+        return merged;
+      });
+      setView({ kind: 'dashboard' });
+      showToast('Progress restored & merged • Saved on device');
+    },
+    [showToast],
+  );
+
+  const handleMarkDaysThrough = useCallback(
+    (throughDay: number) => {
+      setProgress((prev) => {
+        const next = markDaysCompletedThrough(prev, throughDay);
+        latestProgressRef.current = next;
+        saveProgress(next);
+        return next;
+      });
+      showToast(
+        throughDay === 1
+          ? 'Day 1 marked complete • Saved on device'
+          : `Days 1–${throughDay} marked complete • Saved on device`,
+      );
+    },
+    [showToast],
+  );
+
+  const handleToggleDaySession = useCallback(
+    (day: number, kind: 'coding' | 'design') => {
+      setProgress((prev) => {
+        const next = toggleDaySessionCompletion(prev, day, kind);
+        latestProgressRef.current = next;
+        saveProgress(next);
+        return next;
+      });
+    },
+    [],
+  );
+
   const handleResetProgress = useCallback(() => {
     const empty = resetProgress();
+    latestProgressRef.current = empty;
     setProgress(empty);
     setView({ kind: 'dashboard' });
     showToast('Progress reset on device');
   }, [showToast]);
+
+  const handleOpenSettings = useCallback((section: 'default' | 'restore' = 'default') => {
+    setSettingsInitialSection(section);
+    setSettingsOpen(true);
+  }, []);
 
   const handleInstallApp = useCallback(async () => {
     const outcome = await pwaInstall.triggerInstall();
@@ -324,6 +487,14 @@ export function App(): React.ReactElement {
     }
   }, [pwaInstall, showToast]);
 
+  const hasSavedWork = useMemo(() => hasAnyProgress(progress), [progress]);
+  const crossOriginTransferUrl = useMemo(() => {
+    if (!pwaInstall.isSharedGithubOrigin || !hasSavedWork) {
+      return DEDICATED_PWA_URL;
+    }
+    return buildCrossOriginTransferUrl(progress, DEDICATED_PWA_URL);
+  }, [pwaInstall.isSharedGithubOrigin, hasSavedWork, progress]);
+
   const renderMainContent = (): React.ReactElement => {
     if (view.kind === 'dashboard') {
       return (
@@ -333,11 +504,15 @@ export function App(): React.ReactElement {
           hasGeminiKey={Boolean(settings.geminiApiKey.trim())}
           canInstallApp={!pwaInstall.isInstalled}
           hasNativeInstallPrompt={pwaInstall.hasNativePrompt}
+          isSharedGithubOrigin={pwaInstall.isSharedGithubOrigin}
+          hasSavedProgress={hasSavedWork}
+          transferUrl={crossOriginTransferUrl}
           onInstallApp={() => void handleInstallApp()}
           onSelectDay={handleSelectDay}
           onOpenCoding={handleOpenCoding}
           onOpenDesign={handleOpenDesign}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={() => handleOpenSettings('default')}
+          onOpenRestoreProgress={() => handleOpenSettings('restore')}
         />
       );
     }
@@ -472,11 +647,16 @@ export function App(): React.ReactElement {
       <SettingsModal
         isOpen={settingsOpen}
         onClose={() => setSettingsOpen(false)}
+        summaries={DAY_SUMMARIES}
         settings={settings}
         onSaveSettings={handleSaveSettings}
         progress={progress}
         onImportProgress={handleImportProgress}
+        onMergeProgress={handleMergeProgress}
+        onMarkDaysThrough={handleMarkDaysThrough}
+        onToggleDaySession={handleToggleDaySession}
         onResetProgress={handleResetProgress}
+        initialSection={settingsInitialSection}
         canInstallApp={!pwaInstall.isInstalled}
         onInstallApp={() => void handleInstallApp()}
       />
@@ -486,6 +666,8 @@ export function App(): React.ReactElement {
         platform={pwaInstall.platform}
         isInAppBrowser={pwaInstall.isInAppBrowser}
         isSharedGithubOrigin={pwaInstall.isSharedGithubOrigin}
+        hasSavedProgress={hasSavedWork}
+        transferUrl={crossOriginTransferUrl}
         onClose={() => setInstallModalOpen(false)}
       />
 

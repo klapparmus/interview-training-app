@@ -3,22 +3,33 @@ import {
   DEFAULT_DURATION_MS,
   PROGRESS_STORAGE_KEY,
   SETTINGS_STORAGE_KEY,
+  TRANSFER_TOKEN_PREFIX,
+  buildCrossOriginTransferUrl,
   computeRemainingMs,
   computeStreak,
+  countCompletedSessions,
   createEmptyProgress,
   createTimer,
+  decodeProgressTransferToken,
+  encodeProgressTransferToken,
   exportProgressJson,
+  extractSyncHashToken,
   formatCountdown,
+  hasAnyProgress,
+  importProgressFromText,
   importProgressJson,
   loadProgress,
   loadSettings,
+  markDaysCompletedThrough,
   markTodayActive,
+  mergeProgressStates,
   pauseTimer,
   resetProgress,
   resumeTimer,
   saveProgress,
   saveSettings,
   startTimer,
+  toggleDaySessionCompletion,
 } from './progressStore';
 
 describe('progressStore', () => {
@@ -177,4 +188,137 @@ describe('progressStore', () => {
     expect(cleared.activeDates).toEqual([]);
     expect(window.localStorage.getItem(SETTINGS_STORAGE_KEY)).toContain('AIzaSyKEEP_ME_123456');
   });
+
+  it('encodes & decodes cross-origin transfer tokens with Unicode safely and strictly excludes secrets', () => {
+    const secretKey = 'AIzaSyNEVER_IN_SYNC_HASH_99999';
+    saveSettings({ geminiApiKey: secretKey, geminiModel: 'gemini-2.5-flash' });
+
+    let state = markDaysCompletedThrough(createEmptyProgress(), 4, '2026-12-28');
+    state.coding['day-1'] = {
+      ...state.coding['day-1'],
+      code: '# O(1) lookup → fast 🚀\ndef solve(x):\n    return x\n',
+    };
+    state.design['day-2'] = {
+      ...state.design['day-2'],
+      scopeDraft: 'Peak 120k req/sec — fail closed on high-risk checks.',
+      transcript: [
+        {
+          id: 't1',
+          role: 'interviewer',
+          stage: 'high_level',
+          text: 'Diagram turn',
+          timestampMs: 1_700_000_000_000,
+          diagram: {
+            nodes: [{ id: 'a', label: 'A', sub: 'B', tier: 'edge' }],
+            edges: [],
+          },
+        },
+      ],
+    };
+
+    const polluted = {
+      ...state,
+      geminiApiKey: secretKey,
+      settings: { geminiApiKey: secretKey },
+    } as unknown as typeof state;
+
+    const token = encodeProgressTransferToken(polluted);
+    expect(token.startsWith(TRANSFER_TOKEN_PREFIX)).toBe(true);
+    expect(token).not.toContain(secretKey);
+
+    const url = buildCrossOriginTransferUrl(
+      polluted,
+      'https://interview-coach.cathrineantal.workers.dev/',
+    );
+    expect(url).toContain('#sync=IC1:');
+    const extracted = extractSyncHashToken(url);
+    expect(extracted?.startsWith(TRANSFER_TOKEN_PREFIX)).toBe(true);
+    expect(url.endsWith(extracted!)).toBe(true);
+
+    // Decode from raw token, full URL, whitespace-wrapped code, and URL-encoded colon
+    const variants = [
+      token,
+      url,
+      `  ${token.slice(0, 20)}\n${token.slice(20)}  `,
+      `https://interview-coach.cathrineantal.workers.dev/#sync=${encodeURIComponent(token)}`,
+    ];
+
+    for (const candidate of variants) {
+      const decoded = importProgressFromText(candidate);
+      expect(decoded.ok).toBe(true);
+      if (decoded.ok) {
+        expect(decoded.progress.activeDay).toBe(5);
+        expect(countCompletedSessions(decoded.progress).total).toBe(8);
+        expect(decoded.progress.coding['day-1']?.code).toContain('O(1) lookup → fast 🚀');
+        expect(decoded.progress.design['day-2']?.scopeDraft).toContain('Peak 120k req/sec');
+        // Heavy inline diagram snapshot omitted while preserving turn text
+        expect(decoded.progress.design['day-2']?.transcript[0]?.text).toBe('Diagram turn');
+        expect(decoded.progress.design['day-2']?.transcript[0]?.diagram).toBeUndefined();
+        expect(JSON.stringify(decoded.progress)).not.toContain(secretKey);
+      }
+    }
+
+    // Invalid codes fail gracefully
+    expect(decodeProgressTransferToken('').ok).toBe(false);
+    expect(decodeProgressTransferToken('NOT_VALID').ok).toBe(false);
+    expect(decodeProgressTransferToken('IC1:!!!corrupted!!!').ok).toBe(false);
+  });
+
+  it('merges progress states non-destructively without losing completed days on either side', () => {
+    const oldOrigin = markDaysCompletedThrough(createEmptyProgress(), 4, '2026-12-26');
+    let newOrigin = createEmptyProgress();
+    newOrigin = toggleDaySessionCompletion(newOrigin, 5, 'coding', '2026-12-28');
+    newOrigin.activeDay = 5;
+
+    const merged = mergeProgressStates(newOrigin, oldOrigin);
+    const counts = countCompletedSessions(merged);
+
+    expect(counts.coding).toBe(5); // Days 1..4 from old + Day 5 from new
+    expect(counts.design).toBe(4); // Days 1..4 from old
+    expect(counts.total).toBe(9);
+    expect(merged.activeDay).toBe(5);
+    expect(merged.activeDates).toEqual([
+      '2026-12-23',
+      '2026-12-24',
+      '2026-12-25',
+      '2026-12-26',
+      '2026-12-28',
+    ]);
+  });
+
+  it('restores Days 1-4 cleanly and toggles individual day sessions while preserving existing code drafts', () => {
+    let state = createEmptyProgress();
+    expect(hasAnyProgress(state)).toBe(false);
+
+    state.coding['day-2'] = {
+      phase: 'sprint',
+      timer: createTimer(),
+      code: 'def custom_day2_draft():\n    return 42\n',
+    };
+
+    const restored = markDaysCompletedThrough(state, 4, '2026-12-28');
+    expect(hasAnyProgress(restored)).toBe(true);
+    expect(restored.activeDay).toBe(5);
+    expect(countCompletedSessions(restored)).toEqual({
+      coding: 4,
+      design: 4,
+      total: 8,
+      drills: 0,
+    });
+    expect(computeStreak(restored.activeDates, '2026-12-28')).toBe(4);
+    // Preserves existing user code on Day 2
+    expect(restored.coding['day-2']?.code).toContain('custom_day2_draft');
+
+    // Toggle Day 2 coding off -> keeps user code draft intact, decrements completed count
+    const toggledOff = toggleDaySessionCompletion(restored, 2, 'coding', '2026-12-28');
+    expect(toggledOff.coding['day-2']?.completedAtMs).toBeUndefined();
+    expect(toggledOff.coding['day-2']?.code).toContain('custom_day2_draft');
+    expect(countCompletedSessions(toggledOff).coding).toBe(3);
+
+    // Toggle Day 2 coding back on
+    const toggledOn = toggleDaySessionCompletion(toggledOff, 2, 'coding', '2026-12-28');
+    expect(Boolean(toggledOn.coding['day-2']?.completedAtMs)).toBe(true);
+    expect(countCompletedSessions(toggledOn).coding).toBe(4);
+  });
 });
+

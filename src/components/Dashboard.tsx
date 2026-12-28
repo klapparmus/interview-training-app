@@ -7,7 +7,9 @@ import {
   ChevronUp,
   Code2,
   Download,
+  ExternalLink,
   Flame,
+  History,
   Layers,
   MessageSquare,
   Settings,
@@ -31,11 +33,15 @@ export interface DashboardProps {
   hasGeminiKey: boolean;
   canInstallApp: boolean;
   hasNativeInstallPrompt: boolean;
+  isSharedGithubOrigin?: boolean;
+  hasSavedProgress?: boolean;
+  transferUrl?: string;
   onInstallApp: () => void;
   onSelectDay: (day: number) => void;
   onOpenCoding: (day: number) => void;
   onOpenDesign: (day: number) => void;
   onOpenSettings: () => void;
+  onOpenRestoreProgress?: () => void;
 }
 
 const WEEK_TITLES: Record<1 | 2 | 3 | 4, string> = {
@@ -51,11 +57,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
   hasGeminiKey,
   canInstallApp,
   hasNativeInstallPrompt,
+  isSharedGithubOrigin = false,
+  hasSavedProgress = false,
+  transferUrl,
   onInstallApp,
   onSelectDay,
   onOpenCoding,
   onOpenDesign,
   onOpenSettings,
+  onOpenRestoreProgress,
 }) => {
   const activeSummary = useMemo(
     () =>
@@ -187,6 +197,59 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
       <main className="app-shell">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
+          {/* 1-Tap Progress Transfer Banner on Legacy github.io Link */}
+          {isSharedGithubOrigin && hasSavedProgress && transferUrl && (
+            <section
+              aria-label="Move saved progress to the installable app"
+              data-testid="cross-origin-transfer-banner"
+              className="card"
+              style={{
+                padding: '15px 16px',
+                borderColor: 'var(--sage-border)',
+                backgroundColor: 'var(--sage-soft)',
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+              }}
+            >
+              <div style={{ minWidth: 0, flex: '1 1 220px' }}>
+                <div
+                  style={{
+                    fontWeight: 700,
+                    fontSize: 14.5,
+                    color: 'var(--ink)',
+                    lineHeight: 1.35,
+                  }}
+                >
+                  Move your saved progress to the installable app
+                </div>
+                <div
+                  style={{
+                    fontSize: 12.5,
+                    color: 'var(--ink-secondary)',
+                    lineHeight: 1.45,
+                    marginTop: 2,
+                  }}
+                >
+                  Your completed days are stored on this older web link. Tap once
+                  to copy them into the dedicated app so nothing gets lost.
+                </div>
+              </div>
+
+              <a
+                href={transferUrl}
+                className="btn btn-primary"
+                data-testid="cross-origin-transfer-btn"
+                style={{ padding: '0 16px', flexShrink: 0, textDecoration: 'none' }}
+              >
+                <ExternalLink size={16} aria-hidden="true" />
+                <span>Move Progress</span>
+              </a>
+            </section>
+          )}
+
           {/* Android / Mobile Install App Card (hides automatically once installed) */}
           {canInstallApp && (
             <section
@@ -354,6 +417,42 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 </div>
               </div>
             </div>
+
+            {stats.coreCompleted === 0 && onOpenRestoreProgress && (
+              <div
+                style={{
+                  marginTop: 14,
+                  paddingTop: 12,
+                  borderTop: '1px dashed var(--border-strong)',
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                }}
+              >
+                <div
+                  style={{
+                    fontSize: 13,
+                    color: 'var(--ink-secondary)',
+                    lineHeight: 1.45,
+                    flex: '1 1 190px',
+                  }}
+                >
+                  Already completed earlier days on another link or phone?
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  data-testid="dashboard-restore-progress-btn"
+                  onClick={onOpenRestoreProgress}
+                  style={{ padding: '0 14px', flexShrink: 0, fontSize: 13 }}
+                >
+                  <History size={15} aria-hidden="true" />
+                  <span>Restore Progress</span>
+                </button>
+              </div>
+            )}
           </section>
 
           {/* Featured Today Section */}

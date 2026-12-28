@@ -610,4 +610,134 @@ test.describe('Full-Cycle E2E Interview Walkthrough', () => {
       `Unexpected console errors: ${consoleErrors.join('; ')}`,
     ).toEqual([]);
   });
+
+  test('Test 4 — Progress Durability & Recovery (Quick Restore Days 1-4, IndexedDB Recovery After localStorage Clear, #sync= Transfer & Backup Code)', async ({
+    page,
+  }, testInfo) => {
+    const isMobileProject = testInfo.project.name.startsWith('mobile');
+    const { pageErrors, consoleErrors } = attachRuntimeErrorCollectors(page);
+
+    await page.goto('/');
+    await expect(page.getByText('Day 1 of 30')).toBeVisible();
+    await expect(page.getByText('0/60')).toBeVisible();
+
+    // 1. Dashboard shows calm "Restore Progress" shortcut when 0 sessions are done
+    const restoreBtn = page.getByTestId('dashboard-restore-progress-btn');
+    await expect(restoreBtn).toBeVisible();
+    await restoreBtn.click();
+
+    const modal = page.getByTestId('settings-modal');
+    await expect(modal).toBeVisible();
+    await expect(modal.getByTestId('restore-days-section')).toBeVisible();
+
+    // Mark Days 1-4 complete -> advances cleanly to Day 5 of 30 (8/60 core sessions, 4-day streak)
+    await modal.getByTestId('restore-through-day-select').selectOption('4');
+    await modal.getByTestId('mark-days-done-btn').click();
+    await expect(modal.getByTestId('restore-days-feedback')).toContainText(
+      /Marked Days 1–4 complete and moved you to Day 5/i,
+    );
+
+    // Grab backup code for transfer & paste tests (verifying secret non-leakage too!)
+    const secretSentinel = 'AIzaSyNEVER_LEAK_IN_BACKUP_CODE_777';
+    await modal.locator('#gemini-api-key-input').fill(secretSentinel);
+    await modal.getByRole('button', { name: 'Save Settings' }).click();
+
+    // Verify individual day picker opens cleanly and shows Day 4 Coding/Design checked
+    await modal.getByTestId('toggle-individual-days-btn').click();
+    await expect(modal.getByTestId('toggle-day-4-coding')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await expect(modal.getByTestId('toggle-day-5-coding')).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+
+    // Close modal -> verify Dashboard updated and "Restore Progress" row hides automatically
+    await page.keyboard.press('Escape');
+    await expect(modal).toBeHidden();
+    await expect(page.getByText('Day 5 of 30')).toBeVisible();
+    await expect(page.getByText('8/60')).toBeVisible();
+    await expect(page.getByText('4-day')).toBeVisible();
+    await expect(page.getByTestId('dashboard-restore-progress-btn')).toHaveCount(0);
+
+    if (isMobileProject) {
+      await expectNoHorizontalOverflow(page);
+    }
+
+    // 2. Real IndexedDB Durability Proof: wipe localStorage completely & reload -> auto-recovers Days 1-4!
+    await page.waitForTimeout(250);
+    await page.evaluate(() => {
+      window.localStorage.removeItem('interview_coach_state_v1');
+    });
+    await page.reload();
+    await expect(page.getByText('Day 5 of 30')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText('8/60')).toBeVisible();
+    await expect(page.getByText('4-day')).toBeVisible();
+
+    // Verify localStorage was healed automatically from IndexedDB
+    const healedRaw = await page.evaluate(() =>
+      window.localStorage.getItem('interview_coach_state_v1'),
+    );
+    expect(healedRaw).toBeTruthy();
+    expect(healedRaw!).toContain('"activeDay":5');
+
+    // Construct an IC1: transfer token directly from healed progress to test #sync= URL transfer & Paste Code
+    const backupCode = await page.evaluate(() => {
+      const raw = window.localStorage.getItem('interview_coach_state_v1')!;
+      const payload = {
+        app: 'interview-coach',
+        schemaVersion: 1,
+        exportedAtIso: new Date().toISOString(),
+        progress: JSON.parse(raw),
+      };
+      const bytes = new TextEncoder().encode(JSON.stringify(payload));
+      let bin = '';
+      for (const b of bytes) bin += String.fromCharCode(b);
+      return (
+        'IC1:' +
+        btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '')
+      );
+    });
+    expect(backupCode).not.toContain(secretSentinel);
+
+    // 3. Explicit Reset clears BOTH localStorage and IndexedDB cleanly
+    await page.getByTestId('open-settings-btn').click();
+    await modal.getByRole('button', { name: 'Reset All 30-Day Progress' }).click();
+    await modal.getByRole('button', { name: 'Yes, Reset Progress' }).click();
+    await page.waitForTimeout(250);
+    await page.reload();
+    await expect(page.getByText('Day 1 of 30')).toBeVisible();
+    await expect(page.getByText('0/60')).toBeVisible();
+
+    // 4. Cross-Origin #sync=IC1:... URL Transfer: auto-restores & strips hash from URL
+    await page.goto(`/#sync=${backupCode}`);
+    await expect(page.getByText('Day 5 of 30')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText('8/60', { exact: true })).toBeVisible();
+    await expect(page.getByText(/Progress moved over \(8\/60 done\)/i)).toBeVisible();
+    const hashAfterSync = await page.evaluate(() => window.location.hash);
+    expect(hashAfterSync).toBe('');
+
+    // 5. Paste Backup Code in Settings Modal restores cleanly after reset
+    await page.getByTestId('open-settings-btn').click();
+    await modal.getByRole('button', { name: 'Reset All 30-Day Progress' }).click();
+    await modal.getByRole('button', { name: 'Yes, Reset Progress' }).click();
+    await expect(modal.getByTestId('restore-days-section')).toContainText('0/60 done');
+
+    await modal.getByTestId('paste-progress-code-input').fill(backupCode);
+    await modal.getByTestId('apply-progress-code-btn').click();
+    await expect(modal.getByTestId('backup-feedback')).toContainText(
+      /Progress restored & merged \(8\/60 core sessions, Day 5\)/i,
+    );
+    await page.keyboard.press('Escape');
+    await expect(page.getByText('Day 5 of 30')).toBeVisible();
+    await expect(page.getByText('8/60', { exact: true })).toBeVisible();
+
+    expect(pageErrors, `Unexpected page errors: ${pageErrors.join('; ')}`).toEqual([]);
+    expect(
+      consoleErrors,
+      `Unexpected console errors: ${consoleErrors.join('; ')}`,
+    ).toEqual([]);
+  });
 });
+
